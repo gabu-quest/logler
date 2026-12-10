@@ -3,7 +3,7 @@ LLM-First CLI Package - Commands optimized for AI agents.
 
 Design principles:
 - JSON output by default (no --json flag needed)
-- No truncation - full data always
+- Bounded by default: a limit on per-match answers, --max-bytes as a cap
 - Meaningful exit codes for chaining
 - Rich metadata for LLM reasoning
 - Deterministic output structure

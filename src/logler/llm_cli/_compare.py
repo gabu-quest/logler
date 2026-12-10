@@ -16,13 +16,14 @@ from ._core import (
     _parse_time_arg,
     command,
     db_source_option,
+    files_arguments,
 )
 
 
 @command()
 @click.argument("id1")
 @click.argument("id2")
-@click.option("--files", "-f", multiple=True, help="Files to search (supports globs)")
+@files_arguments
 @db_source_option
 def compare(id1: str, id2: str, files: tuple, pretty: bool, db_path: str | None):
     """
@@ -31,7 +32,10 @@ def compare(id1: str, id2: str, files: tuple, pretty: bool, db_path: str | None)
     Shows differences between a failed and successful request,
     helping identify what went wrong.
 
+    With no files, reads *.log in the current folder and names the files read.
+
     Example:
+        logler llm compare req-001 req-003 app.log
         logler llm compare req-001 req-003 --files "*.log"
     """
     from .. import investigate
@@ -158,6 +162,7 @@ def compare(id1: str, id2: str, files: tuple, pretty: bool, db_path: str | None)
                 )
 
         output = {
+            "files": file_list.shown,
             "comparison": {
                 "request1": analysis1,
                 "request2": analysis2,

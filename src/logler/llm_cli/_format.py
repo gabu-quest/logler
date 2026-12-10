@@ -25,6 +25,7 @@ from ._core import (
     _expand_globs,
     _output_json,
     command,
+    files_arguments,
     llm,
 )
 
@@ -86,7 +87,7 @@ def format_list(builtin: bool, config_dir: str | None, pretty: bool):
 
 
 @command("test", group=format)
-@click.option("--files", "-f", multiple=True, required=True, help="Log files to test")
+@files_arguments
 @click.option("--regex", "-r", help="Regex pattern to test (with named groups)")
 @click.option("--name", "-n", help="Built-in or user format name to test")
 @click.option("--limit", default=20, help="Max lines to show")
@@ -104,6 +105,8 @@ def format_test(
     for each line: with the format's regex and timestamp_format for --name, with the
     regex alone for --regex.
     """
+    if not files:
+        _error_json("FILES (or --files) is required")
     file_list = _expand_globs(list(files))
     if not file_list:
         _error_json(f"No files found matching: {files}")

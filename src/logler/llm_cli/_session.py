@@ -13,11 +13,15 @@ from ._core import (
     EXIT_USER_ERROR,
     _check_level_words,
     _db_file_source,
+    _effective_limit,
     _error_json,
     _expand_globs,
+    _more_text,
     _output_json,
     command,
     db_source_option,
+    files_arguments,
+    limit_option,
     llm,
 )
 
@@ -34,7 +38,7 @@ def session():
 
 
 @command("create", group=session)
-@click.option("--files", "-f", multiple=True, help="Files to include")
+@files_arguments
 @db_source_option
 @click.option("--name", help="Session name")
 def session_create(files: tuple, db_path: str | None, name: str | None, pretty: bool):
@@ -43,7 +47,7 @@ def session_create(files: tuple, db_path: str | None, name: str | None, pretty: 
     from pathlib import Path
 
     if not files and not db_path:
-        _error_json("Either --files or --db is required", EXIT_USER_ERROR)
+        _error_json("Either FILES (or --files) or --db is required", EXIT_USER_ERROR)
 
     file_list = _expand_globs(list(files)) if files else []
 
@@ -134,7 +138,7 @@ def session_list(pretty: bool):
 @db_source_option
 @click.option("--level", help="Filter by level", callback=_check_level_words)
 @click.option("--query", help="Search pattern")
-@click.option("--limit", type=int, help="Limit results")
+@limit_option("results, the first in time order")
 def session_query(
     session_id: str,
     db_path: str | None,
@@ -161,10 +165,15 @@ def session_query(
     # CLI --db overrides stored db_path
     effective_db = db_path or session_data.get("db_path")
 
+    cap = _effective_limit(limit)
     with _db_file_source(files, effective_db) as file_list:
         result = investigate.search(
-            files=file_list, query=query, level=level, limit=limit, output_format="full"
+            files=file_list, query=query, level=level, limit=cap or 0, output_format="full"
         )
+    result["returned"] = len(result.get("results", []))
+    more = _more_text(result.get("total_matches", 0), result["returned"])
+    if more:
+        result["more"] = more
 
     # Track correlation IDs seen in this session
     correlations = set(session_data.get("correlation_ids", []))

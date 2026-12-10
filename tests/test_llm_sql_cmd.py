@@ -331,7 +331,7 @@ class TestSqlOneLogsTable:
             (3, "2024-01-15T10:00:02Z INFO three"),
         ]
 
-        code, out, _ = invoke(["search", str(path)])
+        code, out, _ = invoke(["search", str(path), "--include-raw"])
         assert code == 0, out
         found = [(r["line_number"], r["raw"]) for r in json.loads(out)["results"]]
         via_sql = [
@@ -352,7 +352,7 @@ class TestSqlOneLogsTable:
         path = tmp_path / "cut.log"
         path.write_bytes(b"2024-01-15T10:00:00Z INFO one\n2024-01-15T10:00:01Z INFO end\xe2\x82")
 
-        code, out, _ = invoke(["search", str(path)])
+        code, out, _ = invoke(["search", str(path), "--include-raw"])
         assert code == 0, out
         found = sorted((r["line_number"], r["raw"]) for r in json.loads(out)["results"])
         via_sql = [

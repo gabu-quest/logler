@@ -235,29 +235,22 @@ class TestFieldProjection:
 
 
 class TestMaxBytes:
-    """Max bytes truncation."""
+    """The byte cap: the printed JSON, its closing newline included, is at most the cap."""
 
     def test_truncates_when_over_budget(self, filtering_log_file):
         from logler.llm_cli import _apply_max_bytes
 
-        # Create a large result
         data = {
             "results": [{"entry": {"message": f"msg {i}"}} for i in range(100)],
             "total_matches": 100,
         }
-
-        original_size = len(json.dumps(data, default=str).encode("utf-8"))
-        assert original_size > 2000
+        assert len(json.dumps(data).encode("utf-8")) + 1 == 3426
 
         truncated = _apply_max_bytes(data, 2000)
         assert truncated["truncated"] is True
-        assert truncated["original_count"] == 100
-        # Must have fewer results but not zero
-        assert 0 < truncated["truncated_at"] < 100
-        assert len(truncated["results"]) == truncated["truncated_at"]
-        # Actually verify the constraint: serialized output fits budget
-        truncated_size = len(json.dumps(truncated, default=str).encode("utf-8"))
-        assert truncated_size <= 2000
+        assert truncated["truncation"] == [{"path": "results", "returned": 55, "before_cut": 100}]
+        assert truncated["results"] == data["results"][:55]
+        assert len(json.dumps(truncated).encode("utf-8")) + 1 == 1987
 
     def test_no_truncation_when_under(self, filtering_log_file):
         from logler.llm_cli import _apply_max_bytes
@@ -273,31 +266,40 @@ class TestMaxBytes:
         assert "truncated" not in result
 
     def test_max_bytes_exactly_at_limit(self, filtering_log_file):
-        """Data at exact byte limit should NOT truncate."""
+        """The text and its newline exactly at the cap is not cut; one byte less is."""
         from logler.llm_cli import _apply_max_bytes
 
         data = {
-            "results": [{"entry": {"message": "short"}}],
-            "total_matches": 1,
+            "results": [{"entry": {"message": "short"}}] * 3,
+            "total_matches": 3,
         }
-        exact_size = len(json.dumps(data, default=str).encode("utf-8"))
-        result = _apply_max_bytes(data, exact_size)
+        printed = len(json.dumps(data, default=str).encode("utf-8")) + 1
+        result = _apply_max_bytes(data, printed)
         assert "truncated" not in result
         assert result["results"] == data["results"]
+        assert _apply_max_bytes(data, printed - 1)["truncation"] == [
+            {"path": "results", "returned": 0, "before_cut": 3}
+        ]
 
-    def test_max_bytes_zero_results(self, filtering_log_file):
-        """Tiny budget truncates to 0 results gracefully."""
+    def test_max_bytes_too_small_is_an_error_naming_the_smallest(self, filtering_log_file, capsys):
+        """A cap no answer fits is the user's error (exit 2), naming the smallest that works."""
         from logler.llm_cli import _apply_max_bytes
 
         data = {
             "results": [{"entry": {"message": f"msg {i}"}} for i in range(10)],
             "total_matches": 10,
         }
-        result = _apply_max_bytes(data, 10)
-        assert result["truncated"] is True
-        assert len(result["results"]) == 0
-        assert result["truncated_at"] == 0
-        assert result["original_count"] == 10
+        with pytest.raises(SystemExit) as exc:
+            _apply_max_bytes(data, 10)
+        assert exc.value.code == 2
+        assert json.loads(capsys.readouterr().out) == {
+            "error": "--max-bytes 10 is too small for any answer of this command: "
+            "the smallest that works is --max-bytes 126",
+            "code": 2,
+        }
+        smallest = _apply_max_bytes(data, 126)
+        assert smallest["results"] == []
+        assert len(json.dumps(smallest).encode("utf-8")) + 1 == 126
 
 
 class TestCombinedFilters:

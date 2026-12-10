@@ -2,6 +2,18 @@
 
 All notable changes to logler will be documented in this file.
 
+## [Unreleased]
+
+### Upgrading from 2.0
+
+- **`llm search` returns the first 50 results unless `--limit` says otherwise, and leaves the raw line out.** `--limit 0` returns every match (it was the default, up to 10 000); `--include-raw` gives each result its `raw` line again. The summary always has `total_matches` and `returned`, and a `more` text naming the flag for the rest when there is more. `aggregations.by_level` counts every match, not the page; `aggregations.by_thread` is gone from the default answer (over a page it was wrong, over every match it grows with the log) and stays in `--metadata-only`, which now counts every match past 10 000 too.
+- **The same default of 50 in `llm ids` (each kind), `llm correlate` (timeline), `llm session query`, `llm correlation run` and `llm correlate-events` (clusters).** `--limit 0` returns all. `ids` has `counts` (total and returned of each kind), and exits 1 with a `note` when no entry has an id. `correlate` has `trace.returned`; `correlation run` and `correlate-events` have `returned`.
+- **`--max-bytes` is a cap on every command that takes it.** The printed answer, its newline included, is at most that many bytes; any list may be cut, the largest first, where only the first list of a fixed set was. A cut answer has `"truncated": true` and `truncation` (each list cut, with `returned` and `before_cut`, what it held before the cut); the keys `truncated_at` and `original_count` are gone. `search`'s `summary.returned` and `has_more` stay true after a cut. A value too small for any answer is exit 2 naming the smallest value that works, where it printed more than the cap with exit 0. `--max-bytes` takes 1 or more.
+- **An empty time window is no verdict.** `llm triage` whose `--last`, `--after` or `--before` leaves no entry answers `"severity": "no_data"`, confidence 0, the window and the log's own first and last times (`log_time_range`), and exits 1; it answered "healthy", confidence 0.9, exit 0. `llm summarize` says "No entries in the time window" (it said "Clean"), and `llm correlate` gives `outcome` `no_data` (it said `success`). An `llm search` that matches nothing inside a time window adds `window` and `log_time_range`. On a log where no entry has a time, a window leaves every entry in, and `triage` and `summarize` add a `note` saying so.
+- **`triage`'s `suggested_actions` have a `command` that runs as written**: the files as given, the same window and service, and `--limit 20` on the search. The search suggestion's `reason` no longer holds a command.
+- **Files as plain arguments.** `correlate`, `hierarchy`, `bottleneck`, `export`, `compare`, `sql`, `correlation run`, `correlate-events`, `session create` and `format test` take files after their own arguments as well as with `--files`; `format test` no longer requires `--files` when files are given so. The answers of `correlate`, `hierarchy`, `bottleneck`, `export` and `compare` have `files`, the files read (with no files given they read `*.log` in the current folder). With `--db`, `files` and `search`'s `query.files` name the database, not its temporary file.
+- **A usage error under `logler llm` is the JSON error object with exit 2** (a wrong flag, a missing argument, an unknown command), where click printed plain text.
+
 ## [2.0.0] — 2026-11-20
 
 Requires Python 3.12 or later. One compiled wheel per platform serves 3.12, 3.13, 3.14 and later (the extension is built against CPython's stable ABI).
