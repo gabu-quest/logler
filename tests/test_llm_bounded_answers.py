@@ -1,8 +1,9 @@
 """The agent commands give bounded, true answers on their first call.
 
 - ``search`` returns the first 100 results by default, without the raw line, and says how
-  many matched and the flag that returns the rest; ``ids``, ``correlate``,
-  ``session query``, ``correlation run`` and ``correlate-events`` take the same default.
+  many matched and the flag that returns the rest; ``ids``, ``correlate`` and
+  ``session query`` take the same default (``correlation run`` and ``correlate-events``
+  give 10 clusters of 10 entries: ``test_llm_cluster_entries.py``).
 - A time window that holds no entry is never "healthy": no data, confidence 0, the log's
   own first and last times, exit 1.
 - ``--max-bytes`` is a cap on what is printed; a value no answer fits is exit 2 naming the
@@ -116,13 +117,6 @@ class TestSearchDefaults:
             "These entries have no ids: hierarchy, bottleneck, correlate and compare need ids; "
             "search, summarize and triage work without them"
         )
-
-    def test_correlate_events_returns_the_first_100_clusters(self):
-        code, out, _ = llm("correlate-events", DEMO, "--trigger-level", "ERROR")
-        assert code == 0
-        data = json.loads(out)
-        assert (data["total_clusters"], data["returned"], len(data["clusters"])) == (193, 100, 100)
-        assert data["more"] == "100 of 193 returned; --limit 0 returns all"
 
     def test_correlate_returns_the_first_5_entries(self):
         code, out, _ = llm("correlate", "t-auth-030", DEMO, "--type", "thread_id", "--limit", "5")

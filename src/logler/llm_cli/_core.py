@@ -532,20 +532,21 @@ def files_arguments(f):
 DEFAULT_LIMIT = 100
 
 
-def limit_option(what: str):
-    """``--limit``: at most N of ``what`` (default ``DEFAULT_LIMIT``, 0 for all)."""
+def limit_option(what: str, default: int = DEFAULT_LIMIT):
+    """``--limit``: at most N of ``what`` (default ``default``, 0 for all). A command with
+    its own default passes it here and to ``_effective_limit``."""
     return click.option(
         "--limit",
         type=click.IntRange(min=0),
         default=None,
-        help=f"Return at most N {what} (default {DEFAULT_LIMIT}; 0 returns all)",
+        help=f"Return at most N {what} (default {default}; 0 returns all)",
     )
 
 
-def _effective_limit(limit: int | None) -> int | None:
+def _effective_limit(limit: int | None, default: int = DEFAULT_LIMIT) -> int | None:
     """The limit a command applies: ``None`` is every item."""
     if limit is None:
-        return DEFAULT_LIMIT
+        return default
     return limit or None
 
 

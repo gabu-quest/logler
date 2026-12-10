@@ -58,7 +58,7 @@ A usage error (a wrong flag, a missing argument, an unknown command, a value out
 
 An answer is sized for an agent's context, and says when it holds less than all there is.
 
-- **Default limit.** A command that returns one item per match or per id returns the first 100 unless `--limit` says otherwise; `--limit 0` returns every one. These are `search` (results), `ids` (each kind), `correlate` (timeline entries), `session query` (results), `correlation run` and `correlate-events` (clusters). The answer always gives the total and how many it returns, and, when there are more, a `more` text that names the flag for the rest.
+- **Default limit.** A command that returns one item per match or per id returns the first 100 unless `--limit` says otherwise; `--limit 0` returns every one. These are `search` (results), `ids` (each kind), `correlate` (timeline entries) and `session query` (results). The answer always gives the total and how many it returns, and, when there are more, a `more` text that names the flag for the rest. `correlation run` and `correlate-events` return clusters, 10 by default, each listing at most 10 of its entries (see `correlate-events`).
 - **`--max-bytes N`** is a cap: the printed answer, its closing newline included, is at most N bytes. The largest list is cut first, by as little as fits (in `summarize` also `unique_error_messages`, and in `search --metadata-only` the `by_thread` and `by_service` counts). A cut answer has `"truncated": true` and `"truncation": [{"path": "results", "returned": 8, "before_cut": 100}]`, one item per list cut (`before_cut` is what the list held before this cut, after the command's own limit; the number of matches is in the command's counts); the command's own counts (`summary.returned`, `has_more`, `more`) are put right. A value too small for any answer of the command is exit 2: `{"error": "--max-bytes 500 is too small for any answer of this command: the smallest that works is --max-bytes 737", "code": 2}`.
 - **An empty time window is no verdict.** When `--last`, `--after` or `--before` leaves no entry, `triage` answers `"severity": "no_data"`, confidence 0, the window and the log's own first and last times (`log_time_range`), and exits 1; `summarize` and `correlate` say no entries, not "clean" or "success"; a `search` that matches nothing inside a window gives the same `window` and `log_time_range` beside its empty results. `--last` counts back from now, so a log from an earlier day needs `--after`/`--before`, or no window. An entry with no time is inside any window; on a log where no entry has a time, `triage` and `summarize` add a `note` that the window left nothing out.
 - **Files.** Every command that takes `--files`/`-f` also takes the files as plain arguments after its own (`logler llm hierarchy req-123 app.log`). `correlate`, `hierarchy`, `bottleneck`, `export`, `compare` and `sql` given no files read `*.log` in the current folder, and their answer's `files` names the files read.
@@ -546,6 +546,51 @@ logler llm bottleneck req-001 --top-n 5 --threshold-ms 50
   }
 }
 ```
+
+---
+
+### correlate-events
+
+**Find the events around a trigger or a time, across files: the first 10 clusters, each listing 10 entries.**
+
+Three modes: an anchor entry (`--anchor-file` with `--anchor-line`), an anchor time (`--anchor-timestamp`), or triggers (`--trigger-level`, `--trigger-pattern`, or `--trigger-field` with `--trigger-condition`), which make one cluster for each trigger event. A cluster holds every entry within `--window` of its anchor.
+
+```bash
+logler llm correlate-events app.log --trigger-level ERROR -w 3s
+logler llm correlate-events a.log b.log --anchor-timestamp 2024-01-15T10:00:13Z
+logler llm correlate-events app.log --trigger-level ERROR --limit 0 --entries 0
+```
+
+**Options:**
+- `--window DURATION`, `-w` - Time window around the anchor (default `5s`)
+- `--limit N` - Return at most N clusters, the first (default 10; `0` returns all)
+- `--entries N` - List at most N entries in each cluster (default 10; `0` lists all). A cluster with an anchor time lists the N entries nearest it in time (of two equally near, the earlier), in time order; an entry with no time counts as the farthest and comes last. A cluster with no anchor time lists its first N in time order
+- `--max-bytes N` - Print at most N bytes (see Bounded Answers)
+
+**Output keys:** `total_clusters` is every cluster found and `returned` the clusters listed; `more` names `--limit 0` when there are more. Each cluster has `entry_count`, its real size, and `entries_returned`, the entries it lists; `more_entries` is there when any listed cluster lists fewer than it has, and names `--entries 0`. `--max-bytes` cuts the list of clusters (`returned` and `more` are put right), never the entries of one cluster. A bare `--trigger-level ERROR` on a log with 193 trigger clusters prints 10 clusters of 10 entries; `--limit 0 --entries 0` prints every entry of all 193.
+
+```json
+{
+  "total_clusters": 193,
+  "returned": 10,
+  "more": "10 of 193 returned; --limit 0 returns all",
+  "more_entries": "some clusters list fewer entries than they have (see entry_count); --entries 0 returns every entry",
+  "clusters": [
+    {"anchor_timestamp": "2025-12-04T02:42:55.360732Z", "entry_count": 61, "entries_returned": 10, "entries": ["..."]}
+  ]
+}
+```
+
+### correlation run
+
+**Apply the rules of `.logler/correlations.yaml` to files: the first 10 clusters, each listing 10 entries.**
+
+```bash
+logler llm correlation run "factory/*.log" --rule batch-tracking
+logler llm correlation run -f "mes_*.log" -f "plc_*.log" --limit 0 --entries 0
+```
+
+`--limit`, `--entries`, `--max-bytes` and the keys `total_clusters`, `returned`, `more`, `entry_count`, `entries_returned` and `more_entries` are those of `correlate-events`. A `temporal` cluster has an anchor time and lists the entries nearest it; a `field_match` cluster has none and lists its first entries in time order. `--rule NAME` runs one group, `--config-dir DIR` says where to look for the file.
 
 ---
 
