@@ -58,8 +58,8 @@ A usage error (a wrong flag, a missing argument, an unknown command, a value out
 
 An answer is sized for an agent's context, and says when it holds less than all there is.
 
-- **Default limit.** A command that returns one item per match or per id returns the first 50 unless `--limit` says otherwise; `--limit 0` returns every one. These are `search` (results), `ids` (each kind), `correlate` (timeline entries), `session query` (results), `correlation run` and `correlate-events` (clusters). The answer always gives the total and how many it returns, and, when there are more, a `more` text that names the flag for the rest.
-- **`--max-bytes N`** is a cap: the printed answer, its closing newline included, is at most N bytes. The largest list is cut first, by as little as fits (in `summarize` also `unique_error_messages`, and in `search --metadata-only` the `by_thread` and `by_service` counts). A cut answer has `"truncated": true` and `"truncation": [{"path": "results", "returned": 8, "before_cut": 50}]`, one item per list cut (`before_cut` is what the list held before this cut, after the command's own limit; the number of matches is in the command's counts); the command's own counts (`summary.returned`, `has_more`, `more`) are put right. A value too small for any answer of the command is exit 2: `{"error": "--max-bytes 500 is too small for any answer of this command: the smallest that works is --max-bytes 734", "code": 2}`.
+- **Default limit.** A command that returns one item per match or per id returns the first 100 unless `--limit` says otherwise; `--limit 0` returns every one. These are `search` (results), `ids` (each kind), `correlate` (timeline entries), `session query` (results), `correlation run` and `correlate-events` (clusters). The answer always gives the total and how many it returns, and, when there are more, a `more` text that names the flag for the rest.
+- **`--max-bytes N`** is a cap: the printed answer, its closing newline included, is at most N bytes. The largest list is cut first, by as little as fits (in `summarize` also `unique_error_messages`, and in `search --metadata-only` the `by_thread` and `by_service` counts). A cut answer has `"truncated": true` and `"truncation": [{"path": "results", "returned": 8, "before_cut": 100}]`, one item per list cut (`before_cut` is what the list held before this cut, after the command's own limit; the number of matches is in the command's counts); the command's own counts (`summary.returned`, `has_more`, `more`) are put right. A value too small for any answer of the command is exit 2: `{"error": "--max-bytes 500 is too small for any answer of this command: the smallest that works is --max-bytes 737", "code": 2}`.
 - **An empty time window is no verdict.** When `--last`, `--after` or `--before` leaves no entry, `triage` answers `"severity": "no_data"`, confidence 0, the window and the log's own first and last times (`log_time_range`), and exits 1; `summarize` and `correlate` say no entries, not "clean" or "success"; a `search` that matches nothing inside a window gives the same `window` and `log_time_range` beside its empty results. `--last` counts back from now, so a log from an earlier day needs `--after`/`--before`, or no window. An entry with no time is inside any window; on a log where no entry has a time, `triage` and `summarize` add a `note` that the window left nothing out.
 - **Files.** Every command that takes `--files`/`-f` also takes the files as plain arguments after its own (`logler llm hierarchy req-123 app.log`). `correlate`, `hierarchy`, `bottleneck`, `export`, `compare` and `sql` given no files read `*.log` in the current folder, and their answer's `files` names the files read.
 
@@ -134,7 +134,7 @@ An empty window (exit 1):
 
 ### search
 
-**Find log entries matching criteria: the first 50 by default, without the raw line.**
+**Find log entries matching criteria: the first 100 by default, without the raw line.**
 
 ```bash
 logler llm search app.log --level ERROR
@@ -165,7 +165,7 @@ logler llm search app.log --after=-1h --before=-30m    # Relative time window
 - `--after TIME` - Only entries after this time (ISO8601 or relative: `-1h`, `-30m`)
 - `--before TIME` - Only entries before this time (ISO8601 or relative: `-1h`, `-30m`)
 - `--last DURATION` - Only entries in last N duration (e.g., `30m`, `2h`)
-- `--limit N` / `--head N` - Return at most N results, the first in time order (default 50; `0` returns all). With `--tail`, `--count-only` or `--metadata-only` and no `--limit`, no default applies
+- `--limit N` / `--head N` - Return at most N results, the first in time order (default 100; `0` returns all). With `--tail`, `--count-only` or `--metadata-only` and no `--limit`, no default applies
 - `--tail N` - Return last N entries by timestamp
 - `--offset N` - Skip first N results (for pagination, use with `--limit`)
 - `--count-only` - Return only match count, no results array
@@ -201,11 +201,11 @@ logler llm search app.log --limit 25 --offset 25
   },
   "summary": {
     "total_matches": 239,
-    "returned": 50,
+    "returned": 100,
     "files_searched": 1,
     "offset": 0,
     "has_more": true,
-    "more": "50 of 239 returned; --limit 0 returns all, --offset 50 the ones after these"
+    "more": "100 of 239 returned; --limit 0 returns all, --offset 100 the ones after these"
   },
   "results": [
     {
@@ -249,7 +249,7 @@ logler llm ids /var/log/*.log --pretty
 - `--after TIMESTAMP` - Only entries after this timestamp (ISO8601)
 - `--before TIMESTAMP` - Only entries before this timestamp (ISO8601)
 - `--type TYPE` - Filter to specific ID type: `thread`, `correlation`, `trace`, `service`, `all` (default)
-- `--limit N` - Return at most N IDs of each kind, the most frequent first (default 50; `0` returns all)
+- `--limit N` - Return at most N IDs of each kind, the most frequent first (default 100; `0` returns all)
 - `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 
@@ -358,7 +358,7 @@ logler llm correlate worker-1 --type thread_id --last 2h
 - `--last DURATION` - Only entries in last N duration (e.g., `30m`, `2h`)
 - `--after TIME` - Only entries after this time (ISO8601 or relative: `-1h`)
 - `--before TIME` - Only entries before this time (ISO8601 or relative: `-30m`)
-- `--limit N` - Return at most N timeline entries, the first (default 50; `0` returns all)
+- `--limit N` - Return at most N timeline entries, the first (default 100; `0` returns all)
 - `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 
@@ -1138,7 +1138,7 @@ logler llm session list
 logler llm session query sess_abc123 --level ERROR --limit 10
 ```
 
-Returns the first 50 results unless `--limit` says otherwise (`0` returns all); `returned` and, when there are more, `more` say so.
+Returns the first 100 results unless `--limit` says otherwise (`0` returns all); `returned` and, when there are more, `more` say so.
 
 #### session note
 

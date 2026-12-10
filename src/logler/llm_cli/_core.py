@@ -75,7 +75,7 @@ def llm():
 
     All commands output structured JSON by default.
     Answers are bounded: a command that returns one item per match returns the
-    first 50 and says how many there are (--limit 0 returns all), and
+    first 100 and says how many there are (--limit 0 returns all), and
     --max-bytes caps what is printed.
 
     Exit codes:
@@ -529,7 +529,7 @@ def files_arguments(f):
 
 # How many items a command that returns one item per match or per id gives when no --limit
 # is given. ``--limit 0`` gives every one.
-DEFAULT_LIMIT = 50
+DEFAULT_LIMIT = 100
 
 
 def limit_option(what: str):

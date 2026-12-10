@@ -384,7 +384,7 @@ class TestMaxBytesCLI:
         data = json.loads(result.stdout)
         assert data["truncated"] is True
         kept = len(data["results"])
-        assert data["truncation"] == [{"path": "results", "returned": kept, "before_cut": 50}]
+        assert data["truncation"] == [{"path": "results", "returned": kept, "before_cut": 80}]
         assert data["summary"]["returned"] == kept
         assert data["summary"]["total_matches"] == 80
         assert data["summary"]["has_more"] is True

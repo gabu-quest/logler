@@ -56,7 +56,7 @@ Time: --last and --baseline count back from now. For a log of an earlier day giv
 that misses the log is "no_data" or zero counts with the log's own times, never "healthy".
 Exit codes: 0 results, 1 none (not an error: nothing matched), 2 your mistake (bad flag,
 unreadable file), 3 a bug in logler. On 2 the JSON error says what to change.
-Size: search, ids and correlate return the first 50 (--limit N; 0 for all) and say how many
+Size: search, ids and correlate return the first 100 (--limit N; 0 for all) and say how many
 there are. --max-bytes N caps what a command prints, where it takes the flag. In sql put
 LIMIT in the query.
 No ids in the log: ids exits 1 and says so; steps 1, 4 and 6 and search still work; search

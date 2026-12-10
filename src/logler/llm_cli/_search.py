@@ -241,7 +241,7 @@ def search(
     pretty: bool,
 ):
     """
-    Search logs: matching entries, the first 50 by default.
+    Search logs: matching entries, the first 100 by default.
 
     The summary says how many matched, how many are returned and, when there are more,
     the flag that returns them (--limit 0 returns all). The raw line is left out unless

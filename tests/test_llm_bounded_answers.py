@@ -1,6 +1,6 @@
 """The agent commands give bounded, true answers on their first call.
 
-- ``search`` returns the first 50 results by default, without the raw line, and says how
+- ``search`` returns the first 100 results by default, without the raw line, and says how
   many matched and the flag that returns the rest; ``ids``, ``correlate``,
   ``session query``, ``correlation run`` and ``correlate-events`` take the same default.
 - A time window that holds no entry is never "healthy": no data, confidence 0, the log's
@@ -45,21 +45,21 @@ def llm(*args: str, cwd: Path = ROOT) -> tuple[int, str, str]:
 
 
 class TestSearchDefaults:
-    def test_a_bare_search_returns_the_first_50_without_the_raw_line(self):
+    def test_a_bare_search_returns_the_first_100_without_the_raw_line(self):
         code, out, _ = llm("search", DEMO)
         assert code == 0
-        assert len(out.encode()) == 15189  # the whole result was 1.44 MB
+        assert len(out.encode()) == 29914  # the whole result was 1.44 MB
         data = json.loads(out)
         assert data["summary"] == {
             "total_matches": 2501,
-            "returned": 50,
+            "returned": 100,
             "files_searched": 1,
             "offset": 0,
             "has_more": True,
-            "more": "50 of 2501 returned; --limit 0 returns all, --offset 50 the ones after these",
+            "more": "100 of 2501 returned; --limit 0 returns all, --offset 100 the ones after these",
         }
-        assert len(data["results"]) == 50
-        assert [r["line_number"] for r in data["results"]] == list(range(1, 51))
+        assert len(data["results"]) == 100
+        assert [r["line_number"] for r in data["results"]] == list(range(1, 101))
         assert [r for r in data["results"] if "raw" in r] == []
 
     def test_the_counts_by_level_are_of_every_match_not_the_page(self):
@@ -93,19 +93,19 @@ class TestSearchDefaults:
         result = json.loads(out)["results"][0]
         assert result["raw"].startswith('{"timestamp":"2024-01-15T14:55:00.123Z","level":"INFO"')
 
-    def test_ids_returns_the_50_most_frequent_of_each_kind_and_the_counts(self):
+    def test_ids_returns_the_100_most_frequent_of_each_kind_and_the_counts(self):
         code, out, _ = llm("ids", DEMO)
         assert code == 0
-        assert len(out.encode()) == 19901  # it was 95 256 bytes
+        assert len(out.encode()) == 38750  # it was 95 256 bytes
         data = json.loads(out)
         assert data["counts"] == {
-            "thread_ids": {"total": 250, "returned": 50},
-            "correlation_ids": {"total": 251, "returned": 50},
-            "trace_ids": {"total": 251, "returned": 50},
+            "thread_ids": {"total": 250, "returned": 100},
+            "correlation_ids": {"total": 251, "returned": 100},
+            "trace_ids": {"total": 251, "returned": 100},
             "services": {"total": 5, "returned": 5},
         }
         assert data["more"] == "--limit 0 returns every id of each kind"
-        assert [len(data[k]) for k in ("thread_ids", "correlation_ids", "trace_ids")] == [50] * 3
+        assert [len(data[k]) for k in ("thread_ids", "correlation_ids", "trace_ids")] == [100] * 3
 
     def test_ids_of_a_log_without_ids_is_exit_1_and_says_what_still_works(self):
         code, out, _ = llm("ids", "tests/fixtures/real_apache_clf.log")
@@ -117,14 +117,14 @@ class TestSearchDefaults:
             "search, summarize and triage work without them"
         )
 
-    def test_correlate_events_returns_the_first_50_clusters(self):
+    def test_correlate_events_returns_the_first_100_clusters(self):
         code, out, _ = llm("correlate-events", DEMO, "--trigger-level", "ERROR")
         assert code == 0
         data = json.loads(out)
-        assert (data["total_clusters"], data["returned"], len(data["clusters"])) == (193, 50, 50)
-        assert data["more"] == "50 of 193 returned; --limit 0 returns all"
+        assert (data["total_clusters"], data["returned"], len(data["clusters"])) == (193, 100, 100)
+        assert data["more"] == "100 of 193 returned; --limit 0 returns all"
 
-    def test_correlate_returns_the_first_50_entries(self):
+    def test_correlate_returns_the_first_5_entries(self):
         code, out, _ = llm("correlate", "t-auth-030", DEMO, "--type", "thread_id", "--limit", "5")
         assert code == 0
         data = json.loads(out)
@@ -252,12 +252,12 @@ class TestMaxBytes:
         assert code == 2
         assert json.loads(out) == {
             "error": "--max-bytes 500 is too small for any answer of this command: "
-            "the smallest that works is --max-bytes 734",
+            "the smallest that works is --max-bytes 737",
             "code": 2,
         }
-        code, out, _ = llm("ids", DEMO, "--max-bytes", "734")
+        code, out, _ = llm("ids", DEMO, "--max-bytes", "737")
         assert code == 0
-        assert len(out.encode()) == 734
+        assert len(out.encode()) == 737
 
     def test_a_cut_search_says_there_is_more(self):
         code, out, _ = llm("search", INCIDENT, "--max-bytes", "600")

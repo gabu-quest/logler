@@ -55,7 +55,7 @@ def correlate(
     Trace a request/correlation ID across files and services.
 
     Builds the timeline of the log entries matching the identifier across
-    multiple files: the first 50 by default (--limit 0 returns all).
+    multiple files: the first 100 by default (--limit 0 returns all).
     With no files, reads *.log in the current folder and names the files read.
 
     Example:
