@@ -71,6 +71,8 @@ def llm():
     """
     LLM-first CLI commands - optimized for AI agents.
 
+    An agent starts with `logler llm guide`.
+
     All commands output structured JSON by default.
     Answers are bounded: a command that returns one item per match returns the
     first 50 and says how many there are (--limit 0 returns all), and

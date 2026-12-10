@@ -4,6 +4,8 @@
 
 ## Quick Start
 
+An agent that has not used logler starts with `logler llm guide`: the order of an investigation, one runnable example for each step, the exit codes. `logler llm guide --skill` prints a skill file that points there. `logler llm --help` lists the commands in that order.
+
 ```bash
 # First command - assess what you're dealing with
 logler llm triage app.log

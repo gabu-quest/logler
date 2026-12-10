@@ -17,6 +17,7 @@ from . import (
     _compare,  # noqa: F401 — compare, diff
     _correlation,  # noqa: F401 — correlation group (list, run), correlate-events
     _format,  # noqa: F401 — format group (list, test, validate)
+    _guide,  # noqa: F401 — guide
     _metrics,  # noqa: F401 — verify-pattern, emit, metrics, detect, templates
     _search,  # noqa: F401 — search, schema, ids, sample, triage, summarize, sql
     _session,  # noqa: F401 — session group (create, list, query, note, conclude)

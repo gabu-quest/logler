@@ -99,6 +99,8 @@ The request tree of `req-123` in the quick-start file, as `format_tree()` prints
 
 ## The agent commands
 
+An agent starts with `logler llm guide`, which prints the order of an investigation with one example per step (`logler llm guide --skill` prints a skill file that points to it).
+
 All under `logler llm`, all JSON. Exit code 0 means results, 1 means none, 2 an error of yours (a bad argument, a file that cannot be read), 3 an internal error.
 
 | Purpose | Commands |

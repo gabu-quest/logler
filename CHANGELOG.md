@@ -14,6 +14,10 @@ All notable changes to logler will be documented in this file.
 - **Files as plain arguments.** `correlate`, `hierarchy`, `bottleneck`, `export`, `compare`, `sql`, `correlation run`, `correlate-events`, `session create` and `format test` take files after their own arguments as well as with `--files`; `format test` no longer requires `--files` when files are given so. The answers of `correlate`, `hierarchy`, `bottleneck`, `export` and `compare` have `files`, the files read (with no files given they read `*.log` in the current folder). With `--db`, `files` and `search`'s `query.files` name the database, not its temporary file.
 - **A usage error under `logler llm` is the JSON error object with exit 2** (a wrong flag, a missing argument, an unknown command), where click printed plain text.
 
+### Added
+
+- **`logler llm guide`** prints a primer for an agent that has never used logler: the order of an investigation, one runnable example for each step, the exit codes, how files are given. `logler llm guide --skill` prints a ready skill file that points at it. `logler --help` and `logler llm --help` name it, and `logler llm --help` lists the commands in investigation order.
+
 ## [2.0.0] — 2026-11-20
 
 Requires Python 3.12 or later. One compiled wheel per platform serves 3.12, 3.13, 3.14 and later (the extension is built against CPython's stable ABI).

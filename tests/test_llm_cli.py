@@ -557,13 +557,14 @@ class TestCommandShell:
 
     def test_every_command_has_pretty_but_the_one_that_streams_lines(self):
         commands = list(self._commands(llm))
-        assert len(commands) == 30
+        assert len(commands) == 31
         without = [
             " ".join(path)
             for path, cmd in commands
             if not any("--pretty" in p.opts for p in cmd.params)
         ]
-        assert without == ["emit"]
+        # guide prints text, not JSON
+        assert without == ["emit", "guide"]
 
     @pytest.mark.parametrize(
         "args,target,stream",
