@@ -2,7 +2,7 @@
 
 All notable changes to logler will be documented in this file.
 
-## [Unreleased]
+## [2.1.0] — 2026-12-11
 
 ### Upgrading from 2.0
 
