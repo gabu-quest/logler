@@ -329,31 +329,24 @@ class TestUsageErrors:
     @pytest.mark.parametrize(
         "args,wrong,command",
         [
-            (["search", INCIDENT, "--bogus"], "--bogus", "llm search"),
-            (["hierarchy"], "IDENTIFIER", "llm hierarchy"),
-            (["nosuch"], "nosuch", "llm"),
-            (["search", INCIDENT, "--limit", "-1"], "--limit", "llm search"),
+            pytest.param(["search", INCIDENT, "--bogus"], "--bogus", "llm search", id="flag"),
+            pytest.param(["hierarchy"], "IDENTIFIER", "llm hierarchy", id="argument"),
+            pytest.param(["nosuch"], "nosuch", "llm", id="command"),
+            pytest.param(
+                ["search", INCIDENT, "--limit", "-1"], "--limit", "llm search", id="value"
+            ),
             # hierarchy and bottleneck build the whole trace's tree, which a time cut would
             # leave with children and no parents: they take no window rather than ignore one.
             *[
-                ([cmd, "worker-2", INCIDENT, flag, value], flag, f"llm {cmd}")
+                pytest.param(
+                    [cmd, "worker-2", INCIDENT, flag, value], flag, f"llm {cmd}", id=f"{cmd}{flag}"
+                )
                 for cmd in ("hierarchy", "bottleneck")
                 for flag, value in (
                     ("--last", "1h"),
                     ("--after", "2099-01-01"),
                     ("--before", "2000-01-01"),
                 )
-            ],
-        ],
-        ids=[
-            "flag",
-            "argument",
-            "command",
-            "value",
-            *[
-                f"{cmd}{flag}"
-                for cmd in ("hierarchy", "bottleneck")
-                for flag in ("--last", "--after", "--before")
             ],
         ],
     )
