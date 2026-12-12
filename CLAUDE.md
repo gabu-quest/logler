@@ -60,10 +60,10 @@ Every command, flag and output shape: `docs/LLM_CLI_REFERENCE.md`. Exit codes: 0
 detected). Without it: `context`, `format list/test/validate`, `correlation list`,
 `session list/note/conclude`.
 
-### Public API Contract (logler-web imports)
+### Public API Contract
 
-logler-web's FastAPI backend imports these from `logler.investigate`; keep their names,
-arguments and return keys (`types.py`):
+These `logler.investigate` functions are the public Python API (`docs/API.md`); keep their
+names, arguments and return keys (`types.py`):
 
 ```python
 search, extract_ids, follow_thread, get_context, find_patterns,

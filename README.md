@@ -159,7 +159,6 @@ Seventeen [marimo](https://marimo.io) notebooks with their own sample data: **[o
 | [Timestamps](docs/TIMESTAMPS.md) | Which spellings of a time are read, and how the zone is decided |
 | [Request trees](docs/HIERARCHY_GUIDE.md) | How a request's spans are found and shown |
 | [Changelog](CHANGELOG.md) | What changed, and what to change when upgrading |
-| [Web UI](https://github.com/gabu-quest/logler-web) | A browser interface, in its own repository |
 
 ## The -ler family
 
