@@ -409,6 +409,8 @@ logler llm correlate worker-1 --type thread_id --last 2h
 
 Detects thread/span relationships using explicit parent_span_id, naming patterns, or temporal inference.
 
+It takes no time window (`--last`, `--after`, `--before` are usage errors): the tree is the whole trace, and a time cut would leave children without their parents.
+
 ```bash
 logler llm hierarchy trace-xyz789 app.log
 logler llm hierarchy req-123 --max-depth 5
@@ -420,9 +422,6 @@ logler llm hierarchy span-001 --min-confidence 0.8
 - `FILES` / `--files PATTERN` - Files to search (globs allowed); with none, `*.log` in the current folder, named in the answer's `files`
 - `--max-depth N` - Maximum hierarchy depth
 - `--min-confidence FLOAT` - Minimum confidence for relationships (0.0-1.0)
-- `--last DURATION` - Only entries in last N duration (e.g., `30m`, `2h`)
-- `--after TIME` - Only entries after this time (ISO8601 or relative: `-1h`)
-- `--before TIME` - Only entries before this time (ISO8601 or relative: `-30m`)
 - `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 
@@ -497,6 +496,8 @@ the next run, and again when it is read again).
 
 Identifies the slowest operations and shows where time is spent.
 
+It takes no time window, for the same reason as `hierarchy`.
+
 ```bash
 logler llm bottleneck trace-abc123 --files "*.log"
 logler llm bottleneck req-001 --top-n 5 --threshold-ms 50
@@ -507,9 +508,6 @@ logler llm bottleneck req-001 --top-n 5 --threshold-ms 50
 - `FILES` / `--files PATTERN` - Files to search (globs allowed); with none, `*.log` in the current folder, named in the answer's `files`
 - `--threshold-ms N` - Minimum duration to consider (default: 100ms)
 - `--top-n N` - Number of top bottlenecks to return (default: 10)
-- `--last DURATION` - Only entries in last N duration (e.g., `30m`, `2h`)
-- `--after TIME` - Only entries after this time (ISO8601 or relative: `-1h`)
-- `--before TIME` - Only entries before this time (ISO8601 or relative: `-30m`)
 - `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 

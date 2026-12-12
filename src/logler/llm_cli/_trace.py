@@ -195,7 +195,6 @@ def correlate(
 @db_source_option
 @click.option("--max-depth", type=int, help="Maximum hierarchy depth")
 @click.option("--min-confidence", type=float, default=0.0, help="Minimum confidence (0.0-1.0)")
-@time_filter_options
 @max_bytes_option
 def hierarchy(
     identifier: str,
@@ -203,9 +202,6 @@ def hierarchy(
     db_path: str | None,
     max_depth: int | None,
     min_confidence: float,
-    last_duration: str | None,
-    after: str | None,
-    before: str | None,
     max_bytes: int | None,
     pretty: bool,
 ):
@@ -249,7 +245,6 @@ def hierarchy(
 @db_source_option
 @click.option("--threshold-ms", type=int, default=100, help="Minimum duration to consider (ms)")
 @click.option("--top-n", type=int, default=10, help="Number of top bottlenecks to return")
-@time_filter_options
 @max_bytes_option
 def bottleneck(
     identifier: str,
@@ -257,9 +252,6 @@ def bottleneck(
     db_path: str | None,
     threshold_ms: int,
     top_n: int,
-    last_duration: str | None,
-    after: str | None,
-    before: str | None,
     max_bytes: int | None,
     pretty: bool,
 ):

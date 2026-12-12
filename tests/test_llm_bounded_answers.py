@@ -333,8 +333,29 @@ class TestUsageErrors:
             (["hierarchy"], "IDENTIFIER", "llm hierarchy"),
             (["nosuch"], "nosuch", "llm"),
             (["search", INCIDENT, "--limit", "-1"], "--limit", "llm search"),
+            # hierarchy and bottleneck build the whole trace's tree, which a time cut would
+            # leave with children and no parents: they take no window rather than ignore one.
+            *[
+                ([cmd, "worker-2", INCIDENT, flag, value], flag, f"llm {cmd}")
+                for cmd in ("hierarchy", "bottleneck")
+                for flag, value in (
+                    ("--last", "1h"),
+                    ("--after", "2099-01-01"),
+                    ("--before", "2000-01-01"),
+                )
+            ],
         ],
-        ids=["flag", "argument", "command", "value"],
+        ids=[
+            "flag",
+            "argument",
+            "command",
+            "value",
+            *[
+                f"{cmd}{flag}"
+                for cmd in ("hierarchy", "bottleneck")
+                for flag in ("--last", "--after", "--before")
+            ],
+        ],
     )
     def test_a_usage_error_is_the_json_error_object(self, args, wrong, command):
         code, out, err = llm(*args)
