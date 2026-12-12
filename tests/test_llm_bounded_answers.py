@@ -322,28 +322,36 @@ class TestFiles:
 
 
 class TestUsageErrors:
+    # The first part of each message is click's own text, whose wording differs between
+    # click releases ("No such option: --bogus" in 8.3, "No such option '--bogus'." in 8.5),
+    # so these assert what logler adds: exit 2, the JSON object, the word that was wrong,
+    # and the help hint for the command that failed.
     @pytest.mark.parametrize(
-        "args,message",
+        "args,wrong,command",
         [
-            (["search", INCIDENT, "--bogus"], "No such option '--bogus'."),
-            (["hierarchy"], "Missing argument 'IDENTIFIER'."),
-            (["nosuch"], "No such command 'nosuch'."),
-            (["search", INCIDENT, "--limit", "-1"], "Invalid value for '--limit'"),
+            (["search", INCIDENT, "--bogus"], "--bogus", "llm search"),
+            (["hierarchy"], "IDENTIFIER", "llm hierarchy"),
+            (["nosuch"], "nosuch", "llm"),
+            (["search", INCIDENT, "--limit", "-1"], "--limit", "llm search"),
         ],
         ids=["flag", "argument", "command", "value"],
     )
-    def test_a_usage_error_is_the_json_error_object(self, args, message):
+    def test_a_usage_error_is_the_json_error_object(self, args, wrong, command):
         code, out, err = llm(*args)
         assert code == 2
         data = json.loads(out)
+        assert sorted(data) == ["code", "error"]
         assert data["code"] == 2
-        assert data["error"].startswith(message)
+        assert wrong in data["error"]
+        assert data["error"].endswith(f" {command} --help` for its arguments)")
         assert "Usage:" not in err
 
     def test_emit_gives_it_on_stderr(self):
         code, out, err = llm("emit", INCIDENT, "--bogus")
         assert (code, out) == (2, "")
-        assert json.loads(err)["error"].startswith("No such option '--bogus'.")
+        error = json.loads(err)["error"]
+        assert "--bogus" in error
+        assert error.endswith(" llm emit --help` for its arguments)")
 
 
 class TestTriageSuggestions:
