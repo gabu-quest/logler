@@ -459,6 +459,7 @@ def test_command_export_is_the_library_export(trace_log, export_format):
     assert json.loads(out) == {
         "identifier": "t1",
         "format": export_format,
+        "files": [trace_log],
         "span_count": 3,
         "export": _library_export(trace_log, export_format),
     }

@@ -7,19 +7,114 @@ from typing import Any
 import click
 
 from ..config import config_problem, find_correlations_config, load_correlations_config
+from ..parser import to_utc
 from ._core import (
     EXIT_NO_RESULTS,
     EXIT_SUCCESS,
     EXIT_USER_ERROR,
-    _apply_max_bytes,
     _check_level_words,
     _db_file_source,
+    _effective_limit,
     _error_json,
+    _more_text,
     _output_json,
     command,
     db_source_option,
+    files_arguments,
+    limit_option,
     llm,
+    max_bytes_option,
 )
+
+# The two cluster commands show 10 clusters of 10 entries each unless told otherwise.
+CLUSTER_LIMIT = 10
+CLUSTER_ENTRIES = 10
+
+
+def _entries_option(f):
+    """``--entries``: at most N entries listed in each cluster (0 lists all)."""
+    return click.option(
+        "--entries",
+        type=click.IntRange(min=0),
+        default=CLUSTER_ENTRIES,
+        show_default=True,
+        help="List at most N entries in each cluster, the nearest to its anchor time (0 lists all)",
+    )(f)
+
+
+def _pick_entries(
+    entries: list[dict[str, Any]], anchor: str | None, keep: int
+) -> list[dict[str, Any]]:
+    """The entries a cluster lists, in time order: the ``keep`` nearest the ``anchor`` time (a
+    tie goes to the earlier entry), or the first ``keep`` when the cluster has no usable
+    anchor. ``keep`` 0 lists every entry as the library gave it. An entry with no time is
+    the farthest from any anchor and the last in time order: it is listed only when the
+    timed ones leave room, after them, in the order it came."""
+    if not keep:
+        return entries
+    anchor_dt = to_utc(anchor) if isinstance(anchor, str) else None
+    timed = []
+    untimed = []
+    for index, entry in enumerate(entries):
+        when = to_utc(entry.get("timestamp"))
+        if when is None:
+            untimed.append(entry)
+        else:
+            timed.append((when, index, entry))
+    if anchor_dt is not None:
+        timed = sorted(timed, key=lambda t: (abs(t[0] - anchor_dt), t[0], t[1]))
+    else:
+        timed.sort(key=lambda t: (t[0], t[1]))
+    kept = sorted(timed[:keep], key=lambda t: (t[0], t[1]))
+    return [t[2] for t in kept] + untimed[: keep - len(kept)]
+
+
+def _more_entries_text(clusters: list[dict[str, Any]]) -> str | None:
+    """One sentence naming the flag for the rest, when a cluster lists fewer entries than
+    it has."""
+    if all(c["entries_returned"] >= c["entry_count"] for c in clusters):
+        return None
+    return (
+        "some clusters list fewer entries than they have (see entry_count); "
+        "--entries 0 returns every entry"
+    )
+
+
+def _clusters_answer(
+    output: dict[str, Any], clusters: list[dict[str, Any]], total: int, pretty: bool, max_bytes
+) -> None:
+    """Print a clustering answer: ``returned`` and, when cut, the flag for the rest.
+
+    Each cluster has ``entry_count`` (its real size) and ``entries_returned`` (what it
+    lists); ``more_entries`` is there while any listed cluster lists fewer than it has.
+    ``--max-bytes`` cuts the list of clusters, never one cluster's ``entries`` (the cluster
+    list is always the larger, so ``_apply_max_bytes`` shortens it first, down to what
+    fits), so ``entries_returned`` stays true; ``more_entries`` is put right for the
+    clusters left.
+    """
+    output["returned"] = len(clusters)
+    more = _more_text(total, len(clusters))
+    if more:
+        output["more"] = more
+    more_entries = _more_entries_text(clusters)
+    if more_entries:
+        output["more_entries"] = more_entries
+    output["clusters"] = clusters
+
+    def after_cut(trial: dict[str, Any], cuts: dict[str, tuple[int, int]]) -> None:
+        more_entries = _more_entries_text(trial["clusters"])
+        if more_entries:
+            trial["more_entries"] = more_entries
+        else:
+            trial.pop("more_entries", None)
+        if "clusters" in cuts:
+            trial["returned"] = cuts["clusters"][0]
+            trial.pop("more", None)
+            more = _more_text(total, trial["returned"], capped=True)
+            if more:
+                trial["more"] = more
+
+    _output_json(output, pretty, max_bytes=max_bytes, after_cut=after_cut)
 
 
 @llm.group()
@@ -105,18 +200,20 @@ def correlation_list(config_dir: str | None, pretty: bool):
 
 
 @command("run", group=correlation)
-@click.option("--files", "-f", multiple=True, help="Log files to correlate (supports globs)")
+@files_arguments
 @db_source_option
 @click.option("--rule", "-r", "rule_name", help="Run only this named correlation group")
 @click.option("--config-dir", help="Directory to search for .logler/correlations.yaml")
-@click.option("--limit", type=int, help="Max clusters to return")
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes")
+@limit_option("clusters", CLUSTER_LIMIT)
+@_entries_option
+@max_bytes_option
 def correlation_run(
     files: tuple,
     db_path: str | None,
     rule_name: str | None,
     config_dir: str | None,
     limit: int | None,
+    entries: int,
     max_bytes: int | None,
     pretty: bool,
 ):
@@ -127,6 +224,7 @@ def correlation_run(
     entries that share field values or temporal proximity.
 
     Examples:
+        logler llm correlation run "factory/*.log"
         logler llm correlation run -f "factory/*.log"
         logler llm correlation run -f "mes_*.log" -f "plc_*.log" --rule batch-tracking
     """
@@ -195,6 +293,8 @@ def correlation_run(
                 slim["window"] = cluster["window"]
 
             # Include condensed entry references
+            picked = _pick_entries(cluster["entries"], cluster.get("anchor_timestamp"), entries)
+            slim["entries_returned"] = len(picked)
             slim["entries"] = [
                 {
                     "file": Path(e.get("file", "")).name,
@@ -203,13 +303,14 @@ def correlation_run(
                     "level": e.get("level"),
                     "message": (e.get("message") or "")[:200],
                 }
-                for e in cluster["entries"]
+                for e in picked
             ]
 
             output_clusters.append(slim)
 
-        if limit:
-            output_clusters = output_clusters[:limit]
+        cap = _effective_limit(limit, CLUSTER_LIMIT)
+        if cap:
+            output_clusters = output_clusters[:cap]
 
         output = {
             "config_path": str(config_path),
@@ -218,23 +319,13 @@ def correlation_run(
             "groups_applied": result["groups_applied"],
             "total_clusters": result["total_clusters"],
             "total_entries_correlated": result["total_entries_correlated"],
-            "clusters": output_clusters,
         }
-
-        if max_bytes:
-            output = _apply_max_bytes(output, max_bytes)
-
-        _output_json(output, pretty)
+        _clusters_answer(output, output_clusters, result["total_clusters"], pretty, max_bytes)
         sys.exit(EXIT_SUCCESS if result["total_clusters"] > 0 else EXIT_NO_RESULTS)
 
 
 @command("correlate-events")
-@click.option(
-    "--files",
-    "-f",
-    multiple=True,
-    help="Log files to search across (supports globs)",
-)
+@files_arguments
 @db_source_option
 @click.option(
     "--anchor-timestamp",
@@ -272,8 +363,9 @@ def correlation_run(
     default="5s",
     help="Time window around events (e.g., 5s, 1m, 500ms)",
 )
-@click.option("--limit", type=int, help="Max clusters to return")
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes")
+@limit_option("clusters", CLUSTER_LIMIT)
+@_entries_option
+@max_bytes_option
 def correlate_events_cmd(
     files: tuple,
     db_path: str | None,
@@ -286,6 +378,7 @@ def correlate_events_cmd(
     trigger_condition: str | None,
     window: str,
     limit: int | None,
+    entries: int,
     max_bytes: int | None,
     pretty: bool,
 ):
@@ -355,7 +448,7 @@ def correlate_events_cmd(
             anchor_timestamp=anchor_timestamp,
             trigger=trigger,
             window=window,
-            limit=limit,
+            limit=_effective_limit(limit, CLUSTER_LIMIT),
         )
 
         if result.get("error"):
@@ -378,6 +471,8 @@ def correlate_events_cmd(
                 slim["trigger"] = cluster.get("trigger")
 
             # Condensed entry references
+            picked = _pick_entries(cluster["entries"], cluster.get("anchor_timestamp"), entries)
+            slim["entries_returned"] = len(picked)
             slim["entries"] = [
                 {
                     "file": Path(e.get("file", "")).name,
@@ -386,7 +481,7 @@ def correlate_events_cmd(
                     "level": e.get("level"),
                     "message": (e.get("message") or "")[:200],
                 }
-                for e in cluster["entries"]
+                for e in picked
             ]
 
             output_clusters.append(slim)
@@ -396,11 +491,6 @@ def correlate_events_cmd(
             "window": result["window"],
             "total_clusters": result["total_clusters"],
             "total_entries_correlated": result["total_entries_correlated"],
-            "clusters": output_clusters,
         }
-
-        if max_bytes:
-            output = _apply_max_bytes(output, max_bytes)
-
-        _output_json(output, pretty)
+        _clusters_answer(output, output_clusters, result["total_clusters"], pretty, max_bytes)
         sys.exit(EXIT_SUCCESS if result["total_clusters"] > 0 else EXIT_NO_RESULTS)

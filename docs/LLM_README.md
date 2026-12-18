@@ -17,6 +17,8 @@ Logler now includes a **Rust-powered investigation engine** specifically designe
 - **🎨 Beautiful Output**: Rich terminal output and JSON for programmatic access
 - **🔌 Easy Integration**: Simple Python API designed for LLM function calling
 
+> An agent working from the command line starts with `logler llm guide`; this page covers the Python API.
+
 ## 🚀 Quick Start for LLM Agents
 
 ### Installation

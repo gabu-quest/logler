@@ -131,6 +131,29 @@ class TestSearchDbFlag:
         assert len(output["results"]) == 1
         assert output["results"][0]["level"] == "ERROR"
 
+    def test_search_db_limit_names_the_rest_and_the_database(self, qler_test_db: str):
+        """A --db source is bounded as a file is, and the answer names the database."""
+        result = run_llm_command(["search", "--db", qler_test_db, "--limit", "1"])
+        assert result.returncode == EXIT_SUCCESS
+        output = json.loads(result.stdout)
+        assert output["query"]["files"] == [qler_test_db]
+        assert (output["summary"]["total_matches"], output["summary"]["returned"]) == (3, 1)
+        assert output["summary"]["more"] == (
+            "1 of 3 returned; --limit 0 returns all, --offset 1 the ones after these"
+        )
+
+    def test_search_db_max_bytes_is_a_cap(self, qler_test_db: str):
+        whole = run_llm_command(["search", "--db", qler_test_db])
+        cap = len(whole.stdout.encode()) - 1
+        result = run_llm_command(["search", "--db", qler_test_db, "--max-bytes", str(cap)])
+        assert result.returncode == EXIT_SUCCESS
+        assert len(result.stdout.encode()) <= cap
+        output = json.loads(result.stdout)
+        kept = output["summary"]["returned"]
+        assert output["truncation"] == [{"path": "results", "returned": kept, "before_cut": 3}]
+        assert kept == len(output["results"]) == 2
+        assert output["summary"]["has_more"] is True
+
     def test_search_db_correlation(self, qler_test_db: str):
         """--db --correlation filters by correlation ID."""
         result = run_llm_command(["search", "--db", qler_test_db, "--correlation", "corr-123"])

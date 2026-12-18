@@ -138,7 +138,7 @@ class TestTokenEfficiency:
 
     def test_search_compact_saves_40_percent(self, microservice):
         """Compact vs normal on microservice fixture must save at least 40%."""
-        normal = run_llm_command(["search", microservice, "--level", "ERROR"])
+        normal = run_llm_command(["search", microservice, "--level", "ERROR", "--include-raw"])
         compact = run_llm_command(["search", microservice, "--level", "ERROR", "--compact"])
         assert normal.returncode == 0
         assert compact.returncode == 0
@@ -152,17 +152,15 @@ class TestTokenEfficiency:
         )
 
     def test_search_no_raw_saves_space(self, syslog):
-        """--no-raw vs default on syslog fixture should save bytes."""
-        with_raw = run_llm_command(["search", syslog, "--limit", "50"])
-        without_raw = run_llm_command(["search", syslog, "--no-raw", "--limit", "50"])
+        """The raw line is left out unless --include-raw asks for it."""
+        with_raw = run_llm_command(["search", syslog, "--include-raw", "--limit", "50"])
+        default = run_llm_command(["search", syslog, "--limit", "50"])
         assert with_raw.returncode == 0
-        assert without_raw.returncode == 0
+        assert default.returncode == 0
 
-        raw_size = len(with_raw.stdout.encode())
-        no_raw_size = len(without_raw.stdout.encode())
-        assert no_raw_size < raw_size, (
-            f"--no-raw ({no_raw_size}B) should be smaller than default ({raw_size}B)"
-        )
+        assert ["raw" in r for r in json.loads(default.stdout)["results"]] == [False] * 50
+        assert ["raw" in r for r in json.loads(with_raw.stdout)["results"]] == [True] * 50
+        assert len(default.stdout.encode()) < len(with_raw.stdout.encode())
 
     def test_ids_output_scales_linearly(self, microservice, apache_clf):
         """IDs on 200 entries vs 500 entries — ratio should be within 4x."""
@@ -295,19 +293,18 @@ class TestTruncationCorrectness:
             )
 
     def test_max_bytes_very_small_budget_no_crash(self, microservice):
-        """Very small byte budget (200 bytes) returns valid JSON, not crash."""
-        result = run_llm_command(
-            [
-                "search",
-                microservice,
-                "--max-bytes",
-                "200",
-            ]
-        )
-        assert result.returncode == 0
-        data = json.loads(result.stdout)
-        # Should have at least the structure, even if no results
-        assert isinstance(data, dict)
+        """A budget no answer fits (200 bytes) is the JSON error, exit 2, naming the
+        smallest budget that works; that budget then gives an answer."""
+        result = run_llm_command(["search", microservice, "--max-bytes", "200"])
+        assert result.returncode == 2
+        error = json.loads(result.stdout)["error"]
+        prefix = "--max-bytes 200 is too small for any answer of this command: "
+        assert error.startswith(prefix + "the smallest that works is --max-bytes ")
+        smallest = int(error.rsplit(" ", 1)[1])
+        ok = run_llm_command(["search", microservice, "--max-bytes", str(smallest)])
+        assert ok.returncode == 0
+        assert len(ok.stdout.encode()) == smallest
+        assert json.loads(ok.stdout)["results"] == []
 
     def test_max_bytes_on_correlate(self, microservice):
         """Truncation works on correlate command."""

@@ -2,6 +2,24 @@
 
 All notable changes to logler will be documented in this file.
 
+## [2.1.0] — 2026-12-11
+
+### Upgrading from 2.0
+
+- **`llm search` returns the first 100 results unless `--limit` says otherwise, and leaves the raw line out.** `--limit 0` returns every match (it was the default, up to 10 000); `--include-raw` gives each result its `raw` line again. The summary always has `total_matches` and `returned`, and a `more` text naming the flag for the rest when there is more. `aggregations.by_level` counts every match, not the page; `aggregations.by_thread` is gone from the default answer (over a page it was wrong, over every match it grows with the log) and stays in `--metadata-only`, which now counts every match past 10 000 too.
+- **The same default of 100 in `llm ids` (each kind), `llm correlate` (timeline) and `llm session query`.** `--limit 0` returns all. `ids` has `counts` (total and returned of each kind), and exits 1 with a `note` when no entry has an id. `correlate` has `trace.returned`.
+- **`llm correlation run` and `llm correlate-events` return the first 10 clusters, each listing 10 of its entries.** `--limit N` sets the clusters (`0` returns all) and the new `--entries N` the entries of each cluster (`0` lists all): a cluster with an anchor time lists the N entries nearest it, in time order, any other its first N. `entry_count` is still the cluster's real size; `entries_returned` is what it lists, `more_entries` says so when a cluster lists fewer than it has, and `returned` and `more` count clusters. A bare `correlate-events --trigger-level ERROR` on `examples/logs/live_follow_demo.log` printed 987,995 bytes and now prints 17,551; `--limit 0 --entries 0` gives the old content of every cluster. The library functions `correlate_events` and `correlate_by_rules` still return every entry.
+- **`--max-bytes` is a cap on every command that takes it.** The printed answer, its newline included, is at most that many bytes; any list may be cut, the largest first, where only the first list of a fixed set was. A cut answer has `"truncated": true` and `truncation` (each list cut, with `returned` and `before_cut`, what it held before the cut); the keys `truncated_at` and `original_count` are gone. `search`'s `summary.returned` and `has_more` stay true after a cut. A value too small for any answer is exit 2 naming the smallest value that works, where it printed more than the cap with exit 0. `--max-bytes` takes 1 or more.
+- **An empty time window is no verdict.** `llm triage` whose `--last`, `--after` or `--before` leaves no entry answers `"severity": "no_data"`, confidence 0, the window and the log's own first and last times (`log_time_range`), and exits 1; it answered "healthy", confidence 0.9, exit 0. `llm summarize` says "No entries in the time window" (it said "Clean"), and `llm correlate` gives `outcome` `no_data` (it said `success`). An `llm search` that matches nothing inside a time window adds `window` and `log_time_range`. On a log where no entry has a time, a window leaves every entry in, and `triage` and `summarize` add a `note` saying so.
+- **`llm hierarchy` and `llm bottleneck` take no time window.** `--last`, `--after` and `--before` are a usage error (exit 2), where both took them, ignored them and answered for the whole log with exit 0. The tree is the whole trace: a time cut would leave children without their parents.
+- **`triage`'s `suggested_actions` have a `command` that runs as written**: the files as given, the same window and service, and `--limit 20` on the search. The search suggestion's `reason` no longer holds a command.
+- **Files as plain arguments.** `correlate`, `hierarchy`, `bottleneck`, `export`, `compare`, `sql`, `correlation run`, `correlate-events`, `session create` and `format test` take files after their own arguments as well as with `--files`; `format test` no longer requires `--files` when files are given so. The answers of `correlate`, `hierarchy`, `bottleneck`, `export` and `compare` have `files`, the files read (with no files given they read `*.log` in the current folder). With `--db`, `files` and `search`'s `query.files` name the database, not its temporary file.
+- **A usage error under `logler llm` is the JSON error object with exit 2** (a wrong flag, a missing argument, an unknown command), where click printed plain text.
+
+### Added
+
+- **`logler llm guide`** prints a primer for an agent that has never used logler: the order of an investigation, one runnable example for each step, the exit codes, how files are given. `logler llm guide --skill` prints a ready skill file that points at it. `logler --help` and `logler llm --help` name it, and `logler llm --help` lists the commands in investigation order.
+
 ## [2.0.0] — 2026-11-20
 
 Requires Python 3.12 or later. One compiled wheel per platform serves 3.12, 3.13, 3.14 and later (the extension is built against CPython's stable ABI).

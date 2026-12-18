@@ -378,19 +378,16 @@ class TestMaxBytesCLI:
     """Test --max-bytes truncation via CLI."""
 
     def test_max_bytes_truncates(self, filtering_cli_log):
-        result = run_llm_command(
-            [
-                "search",
-                filtering_cli_log,
-                "--max-bytes",
-                "500",
-            ]
-        )
+        result = run_llm_command(["search", filtering_cli_log, "--max-bytes", "1500"])
         assert result.returncode == EXIT_SUCCESS
-        raw = result.stdout.encode("utf-8")
-        assert len(raw) <= 600  # Some margin for final serialization
+        assert len(result.stdout.encode("utf-8")) <= 1500
         data = json.loads(result.stdout)
-        assert data.get("truncated") is True
+        assert data["truncated"] is True
+        kept = len(data["results"])
+        assert data["truncation"] == [{"path": "results", "returned": kept, "before_cut": 80}]
+        assert data["summary"]["returned"] == kept
+        assert data["summary"]["total_matches"] == 80
+        assert data["summary"]["has_more"] is True
 
 
 # =============================================================================
@@ -457,13 +454,20 @@ class TestCLISmokeSuite:
 
     def test_search_max_bytes_truncates(self, filtering_cli_log):
         """--max-bytes truncates and reports metadata."""
-        result = run_llm_command(["search", filtering_cli_log, "--max-bytes", "2000"])
+        result = run_llm_command(
+            ["search", filtering_cli_log, "--limit", "0", "--max-bytes", "2000"]
+        )
         assert result.returncode == EXIT_SUCCESS
+        assert len(result.stdout.encode("utf-8")) <= 2000
         data = json.loads(result.stdout)
         assert data["truncated"] is True
-        assert data["original_count"] == 80
-        assert 0 < data["truncated_at"] < 80
-        assert len(data["results"]) == data["truncated_at"]
+        kept = data["summary"]["returned"]
+        assert 0 < kept < 80
+        assert data["truncation"] == [{"path": "results", "returned": kept, "before_cut": 80}]
+        assert len(data["results"]) == kept
+        assert data["summary"]["more"] == (
+            f"{kept} of 80 returned to fit --max-bytes; --offset {kept} returns the ones after these"
+        )
 
     def test_search_nonexistent_service(self, filtering_cli_log):
         """Nonexistent service returns exit code 1."""
@@ -492,8 +496,9 @@ class TestMaxBytesAdditionalCommands:
         capped = run_llm_command(["summarize", filtering_cli_log, "--max-bytes", "800"])
         assert normal.returncode == EXIT_SUCCESS
         assert capped.returncode == EXIT_SUCCESS
-        # Capped output should be smaller or equal
-        assert len(capped.stdout) <= len(normal.stdout)
+        assert len(normal.stdout.encode()) > 800
+        assert len(capped.stdout.encode()) <= 800
+        assert json.loads(capped.stdout)["truncated"] is True
 
 
 class TestLevelWords:
@@ -552,13 +557,14 @@ class TestCommandShell:
 
     def test_every_command_has_pretty_but_the_one_that_streams_lines(self):
         commands = list(self._commands(llm))
-        assert len(commands) == 30
+        assert len(commands) == 31
         without = [
             " ".join(path)
             for path, cmd in commands
             if not any("--pretty" in p.opts for p in cmd.params)
         ]
-        assert without == ["emit"]
+        # guide prints text, not JSON
+        assert without == ["emit", "guide"]
 
     @pytest.mark.parametrize(
         "args,target,stream",

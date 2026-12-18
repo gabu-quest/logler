@@ -47,6 +47,8 @@ def main(ctx):
     🔍 Logler - Beautiful local log viewer
 
     A modern log viewer with thread tracking, real-time updates, and beautiful output.
+
+    An agent starts with `logler llm guide`.
     """
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())

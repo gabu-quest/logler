@@ -1,8 +1,10 @@
 # LLM CLI Reference
 
-**Command-line interface optimized for AI agents - structured JSON output, no truncation**
+**Command-line interface optimized for AI agents - structured JSON output, bounded by default**
 
 ## Quick Start
+
+An agent that has not used logler starts with `logler llm guide`: the order of an investigation, one runnable example for each step, the exit codes. `logler llm guide --skill` prints a skill file that points there. `logler llm --help` lists the commands in that order.
 
 ```bash
 # First command - assess what you're dealing with
@@ -50,6 +52,17 @@ An error is a JSON object `{"error": "<text>", "code": <exit code>}`. When the e
 
 An error that names no file has no `file` key.
 
+A usage error (a wrong flag, a missing argument, an unknown command, a value out of range) is the same object with exit 2, never click's plain text: `{"error": "No such option '--bogus'. (run `logler llm search --help` for its arguments)", "code": 2}`. `emit` writes it to stderr, as its other errors. `logler llm` alone prints the help.
+
+## Bounded Answers
+
+An answer is sized for an agent's context, and says when it holds less than all there is.
+
+- **Default limit.** A command that returns one item per match or per id returns the first 100 unless `--limit` says otherwise; `--limit 0` returns every one. These are `search` (results), `ids` (each kind), `correlate` (timeline entries) and `session query` (results). The answer always gives the total and how many it returns, and, when there are more, a `more` text that names the flag for the rest. `correlation run` and `correlate-events` return clusters, 10 by default, each listing at most 10 of its entries (see `correlate-events`).
+- **`--max-bytes N`** is a cap: the printed answer, its closing newline included, is at most N bytes. The largest list is cut first, by as little as fits (in `summarize` also `unique_error_messages`, and in `search --metadata-only` the `by_thread` and `by_service` counts). A cut answer has `"truncated": true` and `"truncation": [{"path": "results", "returned": 8, "before_cut": 100}]`, one item per list cut (`before_cut` is what the list held before this cut, after the command's own limit; the number of matches is in the command's counts); the command's own counts (`summary.returned`, `has_more`, `more`) are put right. A value too small for any answer of the command is exit 2: `{"error": "--max-bytes 500 is too small for any answer of this command: the smallest that works is --max-bytes 737", "code": 2}`.
+- **An empty time window is no verdict.** When `--last`, `--after` or `--before` leaves no entry, `triage` answers `"severity": "no_data"`, confidence 0, the window and the log's own first and last times (`log_time_range`), and exits 1; `summarize` and `correlate` say no entries, not "clean" or "success"; a `search` that matches nothing inside a window gives the same `window` and `log_time_range` beside its empty results. `--last` counts back from now, so a log from an earlier day needs `--after`/`--before`, or no window. An entry with no time is inside any window; on a log where no entry has a time, `triage` and `summarize` add a `note` that the window left nothing out.
+- **Files.** Every command that takes `--files`/`-f` also takes the files as plain arguments after its own (`logler llm hierarchy req-123 app.log`). `correlate`, `hierarchy`, `bottleneck`, `export`, `compare` and `sql` given no files read `*.log` in the current folder, and their answer's `files` names the files read.
+
 ---
 
 ## Command Reference
@@ -68,12 +81,14 @@ logler llm triage /var/log/app/*.log --last 1h
 logler llm triage app.log --pretty
 ```
 
+`--last 1h` counts back from now: on a log written earlier the window holds no entry, and the answer is `"severity": "no_data"` with exit 1, never "healthy" (see Bounded Answers).
+
 **Options:**
 - `--last DURATION` - Analyze last N duration (e.g., `30m`, `2h`, `1d`)
 - `--after TIMESTAMP` - Start timestamp (ISO8601)
 - `--before TIMESTAMP` - End timestamp (ISO8601)
 - `--service NAME` - Filter by service name (comma-separated)
-- `--max-bytes N` - Maximum output size in bytes (truncates results to fit)
+- `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 
 **Output:**
@@ -91,9 +106,27 @@ logler llm triage app.log --pretty
     "log_levels": {"INFO": 14, "WARN": 6, "ERROR": 4, "FATAL": 1}
   },
   "suggested_actions": [
-    {"action": "investigate", "reason": "High error rate detected - investigate most common errors"},
-    {"action": "search_errors", "reason": "Run: logler llm search --level ERROR to find error details"}
+    {"action": "investigate", "reason": "High error rate detected - investigate most common errors",
+     "command": "logler llm summarize app.log --focus errors"},
+    {"action": "search_errors", "reason": "Find the error entries, the first 20",
+     "command": "logler llm search app.log --level ERROR,FATAL --limit 20"}
   ]
+}
+```
+
+Each `command` runs as written: it names the files as given (and `--db`), and carries the same window and `--service`.
+
+An empty window (exit 1):
+
+```json
+{
+  "assessment": {"severity": "no_data", "confidence": 0,
+    "summary": "No entries between 2030-01-01T00:00:00Z and the end: the log runs from 2024-01-15T14:55:00.123Z to 2024-01-15T14:55:08.567Z. Nothing to assess; this is not a healthy verdict"},
+  "metrics": {"error_rate": 0, "error_count": 0, "total_entries": 0, "log_levels": {}},
+  "suggested_actions": [{"action": "triage_whole_log", "reason": "The window holds no entry; assess the whole log",
+    "command": "logler llm triage app.log"}],
+  "window": {"start": "2030-01-01T00:00:00Z", "end": null},
+  "log_time_range": {"start": "2024-01-15T14:55:00.123Z", "end": "2024-01-15T14:55:08.567Z"}
 }
 ```
 
@@ -101,7 +134,7 @@ logler llm triage app.log --pretty
 
 ### search
 
-**Find log entries matching criteria. No truncation - full results always.**
+**Find log entries matching criteria: the first 100 by default, without the raw line.**
 
 ```bash
 logler llm search app.log --level ERROR
@@ -132,17 +165,17 @@ logler llm search app.log --after=-1h --before=-30m    # Relative time window
 - `--after TIME` - Only entries after this time (ISO8601 or relative: `-1h`, `-30m`)
 - `--before TIME` - Only entries before this time (ISO8601 or relative: `-1h`, `-30m`)
 - `--last DURATION` - Only entries in last N duration (e.g., `30m`, `2h`)
-- `--limit N` / `--head N` - Limit number of results (the first N in time order)
+- `--limit N` / `--head N` - Return at most N results, the first in time order (default 100; `0` returns all). With `--tail`, `--count-only` or `--metadata-only` and no `--limit`, no default applies
 - `--tail N` - Return last N entries by timestamp
 - `--offset N` - Skip first N results (for pagination, use with `--limit`)
 - `--count-only` - Return only match count, no results array
 - `--compact` - Use short field names (`ln`/`ts`/`lv`/`msg`/`src`/`th`/`cid`/`trc`/`sid`/`svc`)
-- `--metadata-only` - Return aggregations only, no results array
+- `--metadata-only` - Return aggregations only (over every match), no results array
 - `--fields LIST` - Comma-separated fields to include in output (e.g., `timestamp,level,message`)
 - `--context N` - Include N entries before and after each match (a blank line is no entry)
-- `--max-bytes N` - Maximum output size in bytes (truncates results to fit)
-- `--include-raw/--no-raw` - Include raw log line (default: yes)
-- `--aggregate/--no-aggregate` - Include aggregations (default: yes)
+- `--max-bytes N` - Print at most N bytes (see Bounded Answers)
+- `--include-raw/--no-raw` - Include each result's raw line (default: no)
+- `--aggregate/--no-aggregate` - Include the counts by level over every match (default: yes)
 - `--pretty` - Pretty-print JSON output
 
 **Patterns:** `--query` and `--exclude-query` are each one regex, matched without regard to letter case (a part written inside `(?-i:` and `)` keeps its letter case: `--query "(?-i:Timeout)"` does not find `timeout`), against the whole line as it is written in the file and against the message read from it. On a JSON line the first includes the keys and every field, not the message alone: `--query "A-17"` finds a line whose `order` field is `A-17`, and `--query "level"` matches every JSON line. There is no word fallback: `--query "connection timeout"` finds only lines that hold that text, and `--query "timeout|refused"` asks for either. The message is read as well because a JSON line may spell it differently: a quote is written `\"`, and many loggers write `ä` as `\u00e4`. `--query 'said "no"'` and `--query "ärger"` find such a message; in a field beside the message the text is found as it is written (`\\u00e4rger`). `^` and `$` hold at the ends of the line and at the ends of the message. A pattern that is not a regex is exit 2 with the pattern and the reason, for both flags in `search` and `emit`; an empty `--query` is no filter. Every result of a query has `relevance_score` 1.0 and results come in time order, as they do without a query. `search` reads patterns with Rust's regex engine, `emit` with Python's `re`; a pattern of ordinary regex syntax reads the same in both, and they differ at the edges: look-behind, look-ahead and back-references exist only in Python's, so only `emit` accepts them; `\p{L}`, `[[:alpha:]]`, `\z` and a flag switched in the middle of a pattern or switched off for the rest of it (`(?-i)`) exist only in Rust's, so `emit` answers them with exit 2; `emit` refuses a pattern longer than 1000 characters, and it has no limit on the time a pattern may take, where Rust's engine cannot be made slow by a pattern.
@@ -153,7 +186,7 @@ logler llm search app.log --after=-1h --before=-30m    # Relative time window
 logler llm search app.log --limit 25 --offset 0
 # Page 2: results 26-50
 logler llm search app.log --limit 25 --offset 25
-# Check has_more in summary to know if more pages exist
+# Check has_more in summary to know if more pages exist; `more` names the flag
 ```
 
 **Output:**
@@ -167,11 +200,12 @@ logler llm search app.log --limit 25 --offset 25
     "correlation": null
   },
   "summary": {
-    "total_matches": 15,
-    "returned": 15,
+    "total_matches": 239,
+    "returned": 100,
     "files_searched": 1,
     "offset": 0,
-    "has_more": false
+    "has_more": true,
+    "more": "100 of 239 returned; --limit 0 returns all, --offset 100 the ones after these"
   },
   "results": [
     {
@@ -181,16 +215,18 @@ logler llm search app.log --limit 25 --offset 25
       "level": "ERROR",
       "message": "Database connection timeout after 30s",
       "thread_id": "worker-1",
-      "correlation_id": "req-123",
-      "raw": "2024-01-15T10:05:23Z ERROR [worker-1] Database connection timeout after 30s"
+      "correlation_id": "req-123"
     }
   ],
   "aggregations": {
-    "by_level": {"ERROR": 15},
-    "by_thread": {"worker-1": 8, "worker-2": 7}
+    "by_level": {"ERROR": 239}
   }
 }
 ```
+
+`aggregations.by_level` counts every match, not only those returned. With `--include-raw` each result also has `raw`, the line as written. `--metadata-only` gives `by_level`, `by_thread` and `by_service` over every match.
+
+With `--tail N`, `more` reads `the last 3 of 2501 returned; a larger --tail returns more`. When a time flag is given and nothing matches (exit 1), the answer also has `window` and `log_time_range`, as in `triage`, so a window the log does not reach shows.
 
 ---
 
@@ -213,8 +249,8 @@ logler llm ids /var/log/*.log --pretty
 - `--after TIMESTAMP` - Only entries after this timestamp (ISO8601)
 - `--before TIMESTAMP` - Only entries before this timestamp (ISO8601)
 - `--type TYPE` - Filter to specific ID type: `thread`, `correlation`, `trace`, `service`, `all` (default)
-- `--limit N` - Limit number of IDs per category
-- `--max-bytes N` - Maximum output size in bytes
+- `--limit N` - Return at most N IDs of each kind, the most frequent first (default 100; `0` returns all)
+- `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 
 **Output:**
@@ -236,9 +272,17 @@ logler llm ids /var/log/*.log --pretty
   "time_range": {
     "start": "2024-01-15T10:00:00Z",
     "end": "2024-01-15T11:00:00Z"
+  },
+  "counts": {
+    "thread_ids": {"total": 2, "returned": 2},
+    "correlation_ids": {"total": 1, "returned": 1},
+    "trace_ids": {"total": 0, "returned": 0},
+    "services": {"total": 2, "returned": 2}
   }
 }
 ```
+
+When a kind has more than it returns, `more` names `--limit 0`. When no entry has an id the exit code is 1 and `note` says which commands need ids (`hierarchy`, `bottleneck`, `correlate`, `compare`) and which work without (`search`, `summarize`, `triage`); when the time window holds no entry, `note` says so and `log_time_range` gives the log's own times.
 
 ---
 
@@ -261,7 +305,7 @@ logler llm summarize *.log --pretty
 - `--last DURATION` - Only entries in last N duration (e.g., `30m`, `2h`)
 - `--after TIME` - Only entries after this time (ISO8601 or relative: `-1h`, `-30m`)
 - `--before TIME` - Only entries before this time (ISO8601 or relative: `-1h`, `-30m`)
-- `--max-bytes N` - Maximum output size in bytes (truncates results to fit)
+- `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 
 **Output:**
@@ -301,6 +345,7 @@ logler llm summarize *.log --pretty
 Builds a complete timeline of all log entries matching the identifier.
 
 ```bash
+logler llm correlate req-abc123 app.log worker.log
 logler llm correlate req-abc123 --files "*.log"
 logler llm correlate trace-xyz789 --type trace_id
 logler llm correlate worker-1 --type thread_id --last 2h
@@ -308,12 +353,13 @@ logler llm correlate worker-1 --type thread_id --last 2h
 
 **Options:**
 - `IDENTIFIER` - The ID to trace (required, positional)
-- `--files PATTERN` - Files to search (supports globs)
+- `FILES` / `--files PATTERN` - Files to search (globs allowed); with none, `*.log` in the current folder, named in the answer's `files`
 - `--type TYPE` - Identifier type: `auto` (default), `correlation_id`, `trace_id`, `thread_id`
 - `--last DURATION` - Only entries in last N duration (e.g., `30m`, `2h`)
 - `--after TIME` - Only entries after this time (ISO8601 or relative: `-1h`)
 - `--before TIME` - Only entries before this time (ISO8601 or relative: `-30m`)
-- `--max-bytes N` - Maximum output size in bytes (truncates results to fit)
+- `--limit N` - Return at most N timeline entries, the first (default 100; `0` returns all)
+- `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 
 **Output:**
@@ -321,8 +367,10 @@ logler llm correlate worker-1 --type thread_id --last 2h
 {
   "identifier": "req-abc123",
   "identifier_type": "correlation_id",
+  "files": ["api.log", "worker.log"],
   "trace": {
     "total_entries": 8,
+    "returned": 8,
     "services": ["api-gateway", "user-service", "database"],
     "duration_ms": 1523,
     "outcome": "error"
@@ -361,21 +409,20 @@ logler llm correlate worker-1 --type thread_id --last 2h
 
 Detects thread/span relationships using explicit parent_span_id, naming patterns, or temporal inference.
 
+It takes no time window (`--last`, `--after`, `--before` are usage errors): the tree is the whole trace, and a time cut would leave children without their parents.
+
 ```bash
-logler llm hierarchy trace-xyz789 --files "*.log"
+logler llm hierarchy trace-xyz789 app.log
 logler llm hierarchy req-123 --max-depth 5
 logler llm hierarchy span-001 --min-confidence 0.8
 ```
 
 **Options:**
 - `IDENTIFIER` - Root identifier (trace/correlation/span ID)
-- `--files PATTERN` - Files to search (supports globs)
+- `FILES` / `--files PATTERN` - Files to search (globs allowed); with none, `*.log` in the current folder, named in the answer's `files`
 - `--max-depth N` - Maximum hierarchy depth
 - `--min-confidence FLOAT` - Minimum confidence for relationships (0.0-1.0)
-- `--last DURATION` - Only entries in last N duration (e.g., `30m`, `2h`)
-- `--after TIME` - Only entries after this time (ISO8601 or relative: `-1h`)
-- `--before TIME` - Only entries before this time (ISO8601 or relative: `-30m`)
-- `--max-bytes N` - Maximum output size in bytes (truncates results to fit)
+- `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 
 **Output:**
@@ -449,6 +496,8 @@ the next run, and again when it is read again).
 
 Identifies the slowest operations and shows where time is spent.
 
+It takes no time window, for the same reason as `hierarchy`.
+
 ```bash
 logler llm bottleneck trace-abc123 --files "*.log"
 logler llm bottleneck req-001 --top-n 5 --threshold-ms 50
@@ -456,13 +505,10 @@ logler llm bottleneck req-001 --top-n 5 --threshold-ms 50
 
 **Options:**
 - `IDENTIFIER` - Trace or correlation ID
-- `--files PATTERN` - Files to search (supports globs)
+- `FILES` / `--files PATTERN` - Files to search (globs allowed); with none, `*.log` in the current folder, named in the answer's `files`
 - `--threshold-ms N` - Minimum duration to consider (default: 100ms)
 - `--top-n N` - Number of top bottlenecks to return (default: 10)
-- `--last DURATION` - Only entries in last N duration (e.g., `30m`, `2h`)
-- `--after TIME` - Only entries after this time (ISO8601 or relative: `-1h`)
-- `--before TIME` - Only entries before this time (ISO8601 or relative: `-30m`)
-- `--max-bytes N` - Maximum output size in bytes (truncates results to fit)
+- `--max-bytes N` - Print at most N bytes (see Bounded Answers)
 - `--pretty` - Pretty-print JSON output
 
 **Output:**
@@ -501,6 +547,51 @@ logler llm bottleneck req-001 --top-n 5 --threshold-ms 50
 
 ---
 
+### correlate-events
+
+**Find the events around a trigger or a time, across files: the first 10 clusters, each listing 10 entries.**
+
+Three modes: an anchor entry (`--anchor-file` with `--anchor-line`), an anchor time (`--anchor-timestamp`), or triggers (`--trigger-level`, `--trigger-pattern`, or `--trigger-field` with `--trigger-condition`), which make one cluster for each trigger event. A cluster holds every entry within `--window` of its anchor.
+
+```bash
+logler llm correlate-events app.log --trigger-level ERROR -w 3s
+logler llm correlate-events a.log b.log --anchor-timestamp 2024-01-15T10:00:13Z
+logler llm correlate-events app.log --trigger-level ERROR --limit 0 --entries 0
+```
+
+**Options:**
+- `--window DURATION`, `-w` - Time window around the anchor (default `5s`)
+- `--limit N` - Return at most N clusters, the first (default 10; `0` returns all)
+- `--entries N` - List at most N entries in each cluster (default 10; `0` lists all). A cluster with an anchor time lists the N entries nearest it in time (of two equally near, the earlier), in time order; an entry with no time counts as the farthest and comes last. A cluster with no anchor time lists its first N in time order
+- `--max-bytes N` - Print at most N bytes (see Bounded Answers)
+
+**Output keys:** `total_clusters` is every cluster found and `returned` the clusters listed; `more` names `--limit 0` when there are more. Each cluster has `entry_count`, its real size, and `entries_returned`, the entries it lists; `more_entries` is there when any listed cluster lists fewer than it has, and names `--entries 0`. `--max-bytes` cuts the list of clusters (`returned` and `more` are put right), never the entries of one cluster. A bare `--trigger-level ERROR` on a log with 193 trigger clusters prints 10 clusters of 10 entries; `--limit 0 --entries 0` prints every entry of all 193.
+
+```json
+{
+  "total_clusters": 193,
+  "returned": 10,
+  "more": "10 of 193 returned; --limit 0 returns all",
+  "more_entries": "some clusters list fewer entries than they have (see entry_count); --entries 0 returns every entry",
+  "clusters": [
+    {"anchor_timestamp": "2025-12-04T02:42:55.360732Z", "entry_count": 61, "entries_returned": 10, "entries": ["..."]}
+  ]
+}
+```
+
+### correlation run
+
+**Apply the rules of `.logler/correlations.yaml` to files: the first 10 clusters, each listing 10 entries.**
+
+```bash
+logler llm correlation run "factory/*.log" --rule batch-tracking
+logler llm correlation run -f "mes_*.log" -f "plc_*.log" --limit 0 --entries 0
+```
+
+`--limit`, `--entries`, `--max-bytes` and the keys `total_clusters`, `returned`, `more`, `entry_count`, `entries_returned` and `more_entries` are those of `correlate-events`. A `temporal` cluster has an anchor time and lists the entries nearest it; a `field_match` cluster has none and lists its first entries in time order. `--rule NAME` runs one group, `--config-dir DIR` says where to look for the file.
+
+---
+
 ### compare
 
 **Compare two requests/traces side by side.**
@@ -515,7 +606,7 @@ logler llm compare trace-success trace-failed --pretty
 **Options:**
 - `ID1` - First request/trace ID
 - `ID2` - Second request/trace ID
-- `--files PATTERN` - Files to search (supports globs)
+- `FILES` / `--files PATTERN` - Files to search (globs allowed); with none, `*.log` in the current folder, named in the answer's `files`
 - `--pretty` - Pretty-print JSON output
 
 **Output:**
@@ -654,7 +745,7 @@ echo "SELECT * FROM logs LIMIT 5" | logler llm sql --stdin -f app.log
 
 **Options:**
 - `QUERY` - SQL query (optional if using --stdin)
-- `--files/-f PATTERN` - Files to load (supports globs)
+- `FILES` / `--files/-f PATTERN` - Files to load (globs allowed), after the query; with `--stdin` every argument is a file; with none, `*.log` in the current folder
 - `--stdin` - Read SQL query from stdin
 - `--pretty` - Pretty-print JSON output
 
@@ -934,7 +1025,7 @@ logler llm export trace-abc123 --format otlp
 
 **Options:**
 - `IDENTIFIER` - Trace or correlation ID
-- `--files PATTERN` - Files to search (supports globs)
+- `FILES` / `--files PATTERN` - Files to search (globs allowed); with none, `*.log` in the current folder, named in the answer's `files`
 - `--format FORMAT` - Export format: `jaeger` (default), `zipkin`, `otlp`
 - `--pretty` - Pretty-print JSON output
 
@@ -1023,7 +1114,7 @@ logler llm format test -f app.log --regex '^(?P<timestamp>\S+ \S+) (?P<message>.
 ```
 
 **Options:**
-- `--files, -f FILE` - Log files to test (required, repeatable)
+- `FILES` / `--files, -f FILE` - Log files to test (at least one; repeatable)
 - `--regex, -r REGEX` - A regex with named groups
 - `--name, -n NAME` - A format of the `.logler/formats.yaml` found from the first file, or a built-in format when the file has none of that name
 - `--limit N` - Lines to show (default 20); the counts cover every line
@@ -1062,7 +1153,7 @@ logler llm session create --files "app.log" --name "incident-2024-01"
 ```
 
 **Options:**
-- `--files/-f PATTERN` - Files to include (required)
+- `FILES` / `--files/-f PATTERN` - Files to include (these or `--db` required)
 - `--name TEXT` - Session name
 - `--pretty` - Pretty-print JSON output
 
@@ -1090,6 +1181,8 @@ logler llm session list
 logler llm session query sess_abc123 --level ERROR --limit 10
 ```
 
+Returns the first 100 results unless `--limit` says otherwise (`0` returns all); `returned` and, when there are more, `more` say so.
+
 #### session note
 
 ```bash
@@ -1109,7 +1202,7 @@ logler llm session conclude sess_abc123 --summary "Root cause: DB connection poo
 ### Incident Response
 
 ```bash
-# 1. Quick assessment
+# 1. Quick assessment (on a log from an earlier day, leave out --last: it counts back from now)
 logler llm triage /var/log/app/*.log --last 1h
 
 # 2. Get detailed errors
@@ -1168,7 +1261,7 @@ logler llm summarize unknown.log
 4. **Chain commands using exit codes** - Exit 0 = results found, 1 = no results
 5. **Use `--tail` for recent entries** - `--tail 10` gives the last 10 entries by timestamp
 6. **Use `--exclude-level` to reduce noise** - `--exclude-level DEBUG` removes verbose entries
-7. **Use `--max-bytes` to control output size** - Prevent overwhelming LLM context windows
+7. **Use `--max-bytes` to control output size** - The answer is at most that many bytes, and says what it cut
 8. **Use `--count-only` first** - Estimate scope before fetching full results
 9. **Use `--offset` for pagination** - `--offset 50 --limit 25` = page 3
 10. **Use `--compact` to save tokens** - Short field names save ~15-20% output size

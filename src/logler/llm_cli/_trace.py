@@ -9,21 +9,25 @@ import click
 from ._core import (
     EXIT_NO_RESULTS,
     EXIT_SUCCESS,
-    _apply_max_bytes,
     _db_file_source,
+    _effective_limit,
     _error_json,
+    _more_text,
     _output_json,
     _resolve_time_bounds,
     _time_text_outside_bounds,
     command,
     db_source_option,
+    files_arguments,
+    limit_option,
+    max_bytes_option,
     time_filter_options,
 )
 
 
 @command()
 @click.argument("identifier")
-@click.option("--files", "-f", multiple=True, help="Files to search (supports globs)")
+@files_arguments
 @db_source_option
 @click.option(
     "--type",
@@ -33,7 +37,8 @@ from ._core import (
     help="Identifier type",
 )
 @time_filter_options
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes (truncates)")
+@limit_option("timeline entries, the first in time order")
+@max_bytes_option
 def correlate(
     identifier: str,
     files: tuple,
@@ -42,16 +47,19 @@ def correlate(
     last_duration: str | None,
     after: str | None,
     before: str | None,
+    limit: int | None,
     max_bytes: int | None,
     pretty: bool,
 ):
     """
     Trace a request/correlation ID across files and services.
 
-    Builds a complete timeline of all log entries matching
-    the identifier across multiple files.
+    Builds the timeline of the log entries matching the identifier across
+    multiple files: the first 100 by default (--limit 0 returns all).
+    With no files, reads *.log in the current folder and names the files read.
 
     Example:
+        logler llm correlate req-abc123 app.log worker.log
         logler llm correlate req-abc123 --files "*.log"
     """
     from .. import investigate
@@ -139,25 +147,41 @@ def correlate(
                 error_point = entry
                 break
 
+        total = len(timeline)
+        cap = _effective_limit(limit)
+        shown = timeline[:cap] if cap else timeline
+        trace: dict[str, Any] = {
+            "total_entries": total,
+            "returned": len(shown),
+            "services": sorted(services),
+            "duration_ms": result.get("duration_ms"),
+            # No entry is no verdict: the id was not found in these files and window.
+            "outcome": "error" if error_point else ("success" if timeline else "no_data"),
+        }
+        more = _more_text(total, len(shown))
+        if more:
+            trace["more"] = more
         output = {
             "identifier": identifier,
             "identifier_type": detected_type,
-            "trace": {
-                "total_entries": len(timeline),
-                "services": sorted(services),
-                "duration_ms": result.get("duration_ms"),
-                "outcome": "error" if error_point else "success",
-            },
-            "timeline": timeline,
+            "files": file_list.shown,
+            "trace": trace,
+            "timeline": shown,
         }
 
         if error_point:
             output["error_point"] = error_point
 
-        if max_bytes:
-            output = _apply_max_bytes(output, max_bytes)
+        def after_cut(trial: dict[str, Any], cuts: dict[str, tuple[int, int]]) -> None:
+            if "timeline" in cuts:
+                returned = cuts["timeline"][0]
+                trial["trace"]["returned"] = returned
+                trial["trace"].pop("more", None)
+                more = _more_text(total, returned, capped=True)
+                if more:
+                    trial["trace"]["more"] = more
 
-        _output_json(output, pretty)
+        _output_json(output, pretty, max_bytes=max_bytes, after_cut=after_cut)
 
         if len(timeline) == 0:
             sys.exit(EXIT_NO_RESULTS)
@@ -167,21 +191,17 @@ def correlate(
 
 @command()
 @click.argument("identifier")
-@click.option("--files", "-f", multiple=True, help="Files to search (supports globs)")
+@files_arguments
 @db_source_option
 @click.option("--max-depth", type=int, help="Maximum hierarchy depth")
 @click.option("--min-confidence", type=float, default=0.0, help="Minimum confidence (0.0-1.0)")
-@time_filter_options
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes (truncates)")
+@max_bytes_option
 def hierarchy(
     identifier: str,
     files: tuple,
     db_path: str | None,
     max_depth: int | None,
     min_confidence: float,
-    last_duration: str | None,
-    after: str | None,
-    before: str | None,
     max_bytes: int | None,
     pretty: bool,
 ):
@@ -193,7 +213,10 @@ def hierarchy(
     - Naming patterns (worker-1.task-a)
     - Temporal inference
 
+    With no files, reads *.log in the current folder and names the files read.
+
     Example:
+        logler llm hierarchy trace-xyz789 app.log
         logler llm hierarchy trace-xyz789 --files "*.log"
     """
     from .. import investigate
@@ -206,13 +229,11 @@ def hierarchy(
             min_confidence=min_confidence,
         )
 
-        # Output directly - hierarchy result is already structured
-        if max_bytes:
-            result = _apply_max_bytes(result, max_bytes)
+        roots = result.get("roots")
+        result["files"] = file_list.shown
+        _output_json(result, pretty, max_bytes=max_bytes)
 
-        _output_json(result, pretty)
-
-        if not result.get("roots"):
+        if not roots:
             sys.exit(EXIT_NO_RESULTS)
         else:
             sys.exit(EXIT_SUCCESS)
@@ -220,21 +241,17 @@ def hierarchy(
 
 @command()
 @click.argument("identifier")
-@click.option("--files", "-f", multiple=True, help="Files to search (supports globs)")
+@files_arguments
 @db_source_option
 @click.option("--threshold-ms", type=int, default=100, help="Minimum duration to consider (ms)")
 @click.option("--top-n", type=int, default=10, help="Number of top bottlenecks to return")
-@time_filter_options
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes (truncates)")
+@max_bytes_option
 def bottleneck(
     identifier: str,
     files: tuple,
     db_path: str | None,
     threshold_ms: int,
     top_n: int,
-    last_duration: str | None,
-    after: str | None,
-    before: str | None,
     max_bytes: int | None,
     pretty: bool,
 ):
@@ -243,8 +260,10 @@ def bottleneck(
 
     Identifies the slowest operations and shows where time is spent.
 
+    With no files, reads *.log in the current folder and names the files read.
+
     Example:
-        logler llm bottleneck trace-abc123 --files "*.log" --top-n 5
+        logler llm bottleneck trace-abc123 app.log --top-n 5
     """
     from .. import investigate
 
@@ -259,6 +278,7 @@ def bottleneck(
             _output_json(
                 {
                     "identifier": identifier,
+                    "files": file_list.shown,
                     "error": "No hierarchy found for identifier",
                 },
                 pretty,
@@ -304,6 +324,7 @@ def bottleneck(
 
         output = {
             "identifier": identifier,
+            "files": file_list.shown,
             "total_duration_ms": hierarchy_result.get("total_duration_ms"),
             "total_nodes": hierarchy_result.get("total_nodes", 0),
             "analysis": {
@@ -314,10 +335,7 @@ def bottleneck(
             "hierarchy_bottleneck": hierarchy_result.get("bottleneck"),
         }
 
-        if max_bytes:
-            output = _apply_max_bytes(output, max_bytes)
-
-        _output_json(output, pretty)
+        _output_json(output, pretty, max_bytes=max_bytes)
         sys.exit(EXIT_SUCCESS)
 
 
@@ -364,7 +382,7 @@ def context(file: str, line: int, before: int, after: int, pretty: bool):
 
 @command("export")
 @click.argument("identifier")
-@click.option("--files", "-f", multiple=True, help="Files to search (supports globs)")
+@files_arguments
 @db_source_option
 @click.option(
     "--format",
@@ -382,8 +400,10 @@ def export_trace(
     Converts log-based traces to standard distributed tracing formats
     that can be imported into Jaeger, Zipkin, or other tracing systems.
 
+    With no files, reads *.log in the current folder and names the files read.
+
     Example:
-        logler llm export trace-abc123 --files "*.log" --format jaeger
+        logler llm export trace-abc123 app.log --format jaeger
     """
     from .. import investigate
 
@@ -399,6 +419,7 @@ def export_trace(
                 {
                     "identifier": identifier,
                     "format": export_format,
+                    "files": file_list.shown,
                     "error": "No trace data found for identifier",
                 },
                 pretty,
@@ -422,6 +443,7 @@ def export_trace(
         output = {
             "identifier": identifier,
             "format": export_format,
+            "files": file_list.shown,
             "span_count": span_count,
             "export": trace_output,
         }

@@ -14,7 +14,6 @@ from ..safe_regex import RegexPatternTooLongError, RegexTimeoutError, safe_compi
 from ._core import (
     EXIT_NO_RESULTS,
     EXIT_SUCCESS,
-    _apply_max_bytes,
     _check_level_words,
     _db_file_source,
     _error_json,
@@ -24,6 +23,7 @@ from ._core import (
     _resolve_time_bounds,
     command,
     db_source_option,
+    max_bytes_option,
     time_filter_options,
 )
 
@@ -339,7 +339,7 @@ def emit(
     help="Z-score threshold for anomaly detection (default: 2.0)",
 )
 @click.option("--compact", is_flag=True, help="Compact output (stats only, no buckets)")
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes")
+@max_bytes_option
 def metrics(
     files: tuple,
     db_path: str | None,
@@ -391,10 +391,7 @@ def metrics(
                 "files_searched": result["files_searched"],
             }
 
-        if max_bytes:
-            result = _apply_max_bytes(result, max_bytes)
-
-        _output_json(result, pretty)
+        _output_json(result, pretty, max_bytes=max_bytes)
 
         has_fields = bool(result.get("fields"))
         sys.exit(EXIT_SUCCESS if has_fields else EXIT_NO_RESULTS)
@@ -442,7 +439,7 @@ def detect(
     default=0.5,
     help="Token similarity threshold for merging (0.0-1.0, default: 0.5)",
 )
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes")
+@max_bytes_option
 def templates(
     files: tuple,
     db_path: str | None,
@@ -470,10 +467,7 @@ def templates(
             sim_threshold=similarity,
         )
 
-        if max_bytes:
-            result = _apply_max_bytes(result, max_bytes)
-
-        _output_json(result, pretty)
+        _output_json(result, pretty, max_bytes=max_bytes)
 
         has_templates = result.get("unique_templates", 0) > 0
         sys.exit(EXIT_SUCCESS if has_templates else EXIT_NO_RESULTS)

@@ -1,5 +1,6 @@
 """Search, schema, IDs, sample, triage, summarize, and SQL commands."""
 
+import shlex
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -9,16 +10,20 @@ import click
 
 from .._search_core import BUILD_HINT, level_text
 from ._core import (
+    DEFAULT_LIMIT,
     EXIT_INTERNAL_ERROR,
     EXIT_NO_RESULTS,
     EXIT_SUCCESS,
     EXIT_USER_ERROR,
-    _apply_max_bytes,
     _check_level_words,
     _db_file_source,
+    _effective_limit,
     _error_json,
     _extract_patterns,
+    _has_time_filter,
     _level_texts,
+    _log_time_range,
+    _more_text,
     _output_json,
     _outside_bounds,
     _resolve_time_bounds,
@@ -26,7 +31,17 @@ from ._core import (
     _time_text_outside_bounds,
     command,
     db_source_option,
+    files_arguments,
+    limit_option,
+    max_bytes_option,
     time_filter_options,
+)
+
+# An entry with no time is inside any time window, so on a log with no times a window
+# leaves every entry in: an answer that took a window says so.
+_NO_TIMES_NOTE = (
+    "No entry has a time, so the time window cannot leave any entry out: these counts are of "
+    "every entry"
 )
 
 
@@ -146,7 +161,7 @@ def schema(files: tuple, db_path: str | None, sample_size: int, full: bool, pret
 
         result = {
             "files_analyzed": len(file_list),
-            "files": file_list,
+            "files": file_list.shown,
             "total_entries": total_entries,
             "sample_size": sample_size if not full else total_entries,
             "schema": schema_data,
@@ -179,18 +194,18 @@ def schema(files: tuple, db_path: str | None, sample_size: int, full: bool, pret
 @click.option("--trace", help="Filter by trace ID (comma-separated)")
 @click.option("--service", help="Filter by service name (comma-separated)")
 @time_filter_options
+@limit_option("results, the first in time order")
 @click.option(
-    "--limit", type=click.IntRange(min=1), default=None, help="Limit number of results (first N)"
-)
-@click.option(
-    "--head", "head_n", type=click.IntRange(min=1), default=None, help="Alias for --limit"
+    "--head", "head_n", type=click.IntRange(min=0), default=None, help="Alias for --limit"
 )
 @click.option("--tail", "tail_n", type=int, help="Return last N matches by timestamp")
 @click.option("--context", type=int, default=0, help="Include N context lines")
 @click.option("--fields", help="Comma-separated fields to include in output")
-@click.option("--include-raw/--no-raw", default=True, help="Include raw log line")
+@click.option(
+    "--include-raw/--no-raw", default=False, help="Include each result's raw line (default: no)"
+)
 @click.option("--aggregate/--no-aggregate", default=True, help="Include aggregations")
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes (truncates)")
+@max_bytes_option
 @click.option("--count-only", is_flag=True, help="Return only match count, no results")
 @click.option("--offset", type=int, default=0, help="Skip first N results (for pagination)")
 @click.option(
@@ -226,10 +241,11 @@ def search(
     pretty: bool,
 ):
     """
-    Search logs with full results - no truncation.
+    Search logs: matching entries, the first 100 by default.
 
-    Returns complete search results with metadata.
-    Use --limit to restrict results if needed.
+    The summary says how many matched, how many are returned and, when there are more,
+    the flag that returns them (--limit 0 returns all). The raw line is left out unless
+    --include-raw is given.
 
     Example:
         logler llm search app.log --level ERROR,WARN --query "timeout"
@@ -244,8 +260,18 @@ def search(
             # Resolve time filters -> push to Rust
             time_start, time_end = _resolve_time_filters(last_duration, after, before)
 
-            # --head is alias for --limit
-            effective_limit = limit or head_n
+            # --head is an alias for --limit. With neither, the first DEFAULT_LIMIT results,
+            # except for --tail (its own bound) and the answers that hold no results (they
+            # count every match). 0 is every match.
+            given = limit if limit is not None else head_n
+            if given is not None:
+                effective_limit = given
+            elif tail_n is not None:
+                effective_limit = None
+            elif count_only or metadata_only:
+                effective_limit = 0
+            else:
+                effective_limit = DEFAULT_LIMIT
 
             # Parse fields list
             field_list = [f.strip() for f in fields.split(",")] if fields else None
@@ -284,7 +310,6 @@ def search(
                 }
                 _output_json(output, pretty)
                 sys.exit(EXIT_SUCCESS if total_matches > 0 else EXIT_NO_RESULTS)
-                return
 
             # Transform results
             output_results = []
@@ -348,26 +373,36 @@ def search(
 
             has_more = (offset + len(output_results)) < total_matches
 
-            # Build aggregations from ALL results (before offset) for metadata-only
-            agg_by_level: dict[str, int] = defaultdict(int)
-            agg_by_thread: dict[str, int] = defaultdict(int)
-            agg_by_service: dict[str, int] = defaultdict(int)
+            def by_level() -> dict[str, int]:
+                """The engine's count by level over every match, not only those returned."""
+                return investigate.search(
+                    files=file_list,
+                    query=query,
+                    level=level,
+                    exclude_level=exclude_level,
+                    exclude_query=exclude_query,
+                    thread_id=thread,
+                    correlation_id=correlation,
+                    trace_id=trace,
+                    service_name=service,
+                    time_start=time_start,
+                    time_end=time_end,
+                    output_format="count",
+                )["by_level"]
 
-            if aggregate or metadata_only:
+            # --metadata-only: counts over every match (the results above are all of them)
+            if metadata_only:
+                agg_by_thread: dict[str, int] = defaultdict(int)
+                agg_by_service: dict[str, int] = defaultdict(int)
                 for item in results:
                     entry = item.get("entry", {})
-                    if entry.get("level"):
-                        agg_by_level[entry["level"]] += 1
                     if entry.get("thread_id"):
                         agg_by_thread[entry["thread_id"]] += 1
                     if entry.get("service_name"):
                         agg_by_service[entry["service_name"]] += 1
-
-            # --metadata-only: aggregations without results array
-            if metadata_only:
                 output = {
                     "query": {
-                        "files": file_list,
+                        "files": file_list.shown,
                         "level": level,
                         "exclude_level": exclude_level,
                         "pattern": query,
@@ -378,18 +413,30 @@ def search(
                         "files_searched": len(file_list),
                     },
                     "aggregations": {
-                        "by_level": dict(agg_by_level),
+                        "by_level": by_level(),
                         "by_thread": dict(agg_by_thread) if agg_by_thread else None,
                         "by_service": dict(agg_by_service) if agg_by_service else None,
                     },
                 }
-                _output_json(output, pretty)
+                _output_json(
+                    output, pretty, max_bytes=max_bytes, count_maps=("by_thread", "by_service")
+                )
                 sys.exit(EXIT_SUCCESS if total_matches > 0 else EXIT_NO_RESULTS)
-                return
 
+            summary: dict[str, Any] = {
+                "total_matches": total_matches,
+                "returned": len(output_results),
+                "files_searched": len(file_list),
+                "offset": offset,
+                "has_more": has_more,
+            }
+            last_ones = tail_n is not None
+            more = _more_text(total_matches, len(output_results), offset, tail=last_ones)
+            if more:
+                summary["more"] = more
             output = {
                 "query": {
-                    "files": file_list,
+                    "files": file_list.shown,
                     "level": level,
                     "exclude_level": exclude_level,
                     "pattern": query,
@@ -399,27 +446,32 @@ def search(
                     "trace": trace,
                     "service": service,
                 },
-                "summary": {
-                    "total_matches": total_matches,
-                    "returned": len(output_results),
-                    "files_searched": len(file_list),
-                    "offset": offset,
-                    "has_more": has_more,
-                },
+                "summary": summary,
                 "results": output_results,
             }
 
-            # Add aggregations if requested
+            # Nothing matched inside a time window: the window and the log's own times,
+            # so a window the log does not reach (--last on a log of another day) shows.
+            if total_matches == 0 and _has_time_filter(last_duration, after, before):
+                output["window"] = {"start": time_start, "end": time_end}
+                output["log_time_range"] = _log_time_range(file_list)
+
+            # Counts by level over every match: a count over the returned page would be
+            # wrong as soon as the page is cut.
             if aggregate and output_results:
-                output["aggregations"] = {
-                    "by_level": dict(agg_by_level),
-                    "by_thread": dict(agg_by_thread) if agg_by_thread else None,
-                }
+                output["aggregations"] = {"by_level": by_level()}
 
-            if max_bytes:
-                output = _apply_max_bytes(output, max_bytes)
+            def after_cut(trial: dict[str, Any], cuts: dict[str, tuple[int, int]]) -> None:
+                if "results" in cuts:
+                    returned = cuts["results"][0]
+                    trial["summary"]["returned"] = returned
+                    trial["summary"]["has_more"] = offset + returned < total_matches
+                    trial["summary"].pop("more", None)
+                    more = _more_text(total_matches, returned, offset, capped=True, tail=last_ones)
+                    if more:
+                        trial["summary"]["more"] = more
 
-            _output_json(output, pretty)
+            _output_json(output, pretty, max_bytes=max_bytes, after_cut=after_cut)
 
             if len(output_results) == 0:
                 sys.exit(EXIT_NO_RESULTS)
@@ -446,8 +498,8 @@ def search(
     default="all",
     help="Type of IDs to extract",
 )
-@click.option("--limit", type=int, help="Limit number of IDs per category")
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes")
+@limit_option("IDs of each kind, the most frequent first")
+@max_bytes_option
 def ids(
     files: tuple,
     db_path: str | None,
@@ -480,6 +532,7 @@ def ids(
             time_end=time_end,
         )
 
+        kinds = ["thread_ids", "correlation_ids", "trace_ids", "services"]
         # Filter by type
         if id_type != "all":
             key_map = {
@@ -489,21 +542,54 @@ def ids(
                 "service": "services",
             }
             keep_key = key_map[id_type]
-            for key in ["thread_ids", "correlation_ids", "trace_ids", "services"]:
+            for key in kinds:
                 if key != keep_key:
                     result[key] = []
+            kinds = [keep_key]
 
-        # Apply limit
-        if limit:
-            for key in ["thread_ids", "correlation_ids", "trace_ids", "services"]:
-                if key in result:
-                    result[key] = result[key][:limit]
+        # The most frequent first DEFAULT_LIMIT of each kind; the counts say how many
+        # there are.
+        cap = _effective_limit(limit)
+        counts: dict[str, dict[str, int]] = {}
+        for key in kinds:
+            total = len(result[key])
+            if cap:
+                result[key] = result[key][:cap]
+            counts[key] = {"total": total, "returned": len(result[key])}
+        result["counts"] = counts
 
-        if max_bytes:
-            result = _apply_max_bytes(result, max_bytes)
+        def set_more(answer: dict[str, Any], capped: bool = False) -> None:
+            answer.pop("more", None)
+            if any(c["returned"] < c["total"] for c in answer["counts"].values()):
+                answer["more"] = (
+                    "cut to fit --max-bytes; --type returns one kind, a larger --max-bytes more"
+                    if capped
+                    else "--limit 0 returns every id of each kind"
+                )
 
-        _output_json(result, pretty)
-        sys.exit(EXIT_SUCCESS)
+        set_more(result)
+
+        found = sum(c["total"] for c in counts.values())
+        if not found:
+            if result.get("total_entries", 0) == 0:
+                result["note"] = "No entries were read"
+                if _has_time_filter(last_duration, after, before):
+                    result["note"] += " in the time window"
+                    result["log_time_range"] = _log_time_range(file_list)
+            else:
+                result["note"] = (
+                    "These entries have no ids: hierarchy, bottleneck, correlate and compare "
+                    "need ids; search, summarize and triage work without them"
+                )
+
+        def after_cut(trial: dict[str, Any], cuts: dict[str, tuple[int, int]]) -> None:
+            for key, (returned, _total) in cuts.items():
+                if key in trial.get("counts", {}):
+                    trial["counts"][key]["returned"] = returned
+            set_more(trial, capped=True)
+
+        _output_json(result, pretty, max_bytes=max_bytes, after_cut=after_cut)
+        sys.exit(EXIT_SUCCESS if found else EXIT_NO_RESULTS)
 
 
 @command()
@@ -588,7 +674,7 @@ def sample(
         output: dict[str, Any] = {
             "population": {
                 "total_entries": result.get("total_population", 0),
-                "files": file_list,
+                "files": file_list.shown,
             },
             "sample": {
                 "size": result.get("sample_size", 0),
@@ -629,7 +715,7 @@ def sample(
 @db_source_option
 @time_filter_options
 @click.option("--service", help="Filter by service name (comma-separated)")
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes")
+@max_bytes_option
 def triage(
     files: tuple,
     db_path: str | None,
@@ -645,6 +731,11 @@ def triage(
 
     Returns severity level, error rate, and log level distribution.
     Designed for rapid initial assessment during incidents.
+
+    When no entry is read (a time window the log does not reach, or an empty file) the
+    severity is "no_data" with confidence 0, the answer gives the log's own first and last
+    times, and the exit code is 1. --last counts back from now, so a log from an earlier
+    day needs --after/--before or no window.
 
     Example:
         logler llm triage /var/log/app/*.log --last 1h
@@ -668,6 +759,63 @@ def triage(
         levels = result.get("log_levels", {})
         error_count = levels.get("ERROR", 0) + levels.get("FATAL", 0)
         error_rate = error_count / total if total > 0 else 0
+
+        # The suggested commands run as written: the files as given, the same window and
+        # service, and a bound on their output.
+        source = [*files, *(["--db", db_path] if db_path else [])]
+        scope = [
+            *(["--last", last_duration] if last_duration else []),
+            *(["--after", after] if after else []),
+            *(["--before", before] if before else []),
+            *(["--service", service] if service else []),
+        ]
+
+        def run(*words: str, window: bool = True) -> str:
+            return shlex.join(
+                ["logler", "llm", *words[:1], *source, *words[1:]] + (scope if window else [])
+            )
+
+        if total == 0:
+            windowed = _has_time_filter(last_duration, after, before)
+            log_range = _log_time_range(file_list) if windowed else None
+            if not windowed:
+                summary = "No entries were read: nothing to assess"
+            elif log_range:
+                summary = (
+                    f"No entries between {time_start or 'the start'} and "
+                    f"{time_end or 'the end'}: the log runs from {log_range['start']} to "
+                    f"{log_range['end']}. Nothing to assess; this is not a healthy verdict"
+                )
+            else:
+                summary = (
+                    "No entries in the time window, and no entry of the log has a time: "
+                    "leave the time flags out"
+                )
+            output: dict[str, Any] = {
+                "assessment": {"severity": "no_data", "confidence": 0, "summary": summary},
+                "metrics": {
+                    "error_rate": 0,
+                    "error_count": 0,
+                    "total_entries": 0,
+                    "log_levels": {},
+                },
+                "suggested_actions": [],
+            }
+            if windowed:
+                output["window"] = {"start": time_start, "end": time_end}
+                output["log_time_range"] = log_range
+                output["suggested_actions"].append(
+                    {
+                        "action": "triage_whole_log",
+                        "reason": "The window holds no entry; assess the whole log",
+                        "command": shlex.join(
+                            ["logler", "llm", "triage", *source]
+                            + (["--service", service] if service else [])
+                        ),
+                    }
+                )
+            _output_json(output, pretty, max_bytes=max_bytes)
+            sys.exit(EXIT_NO_RESULTS)
 
         # Determine severity
         if error_rate > 0.2:
@@ -693,13 +841,15 @@ def triage(
                 {
                     "action": "investigate",
                     "reason": "High error rate detected - investigate most common errors",
+                    "command": run("summarize", "--focus", "errors"),
                 }
             )
         if error_count > 0:
             suggested_actions.append(
                 {
                     "action": "search_errors",
-                    "reason": "Run: logler llm search --level ERROR to find error details",
+                    "reason": "Find the error entries, the first 20",
+                    "command": run("search", "--level", "ERROR,FATAL", "--limit", "20"),
                 }
             )
 
@@ -717,11 +867,10 @@ def triage(
             },
             "suggested_actions": suggested_actions,
         }
+        if _has_time_filter(last_duration, after, before) and not _log_time_range(file_list):
+            output["assessment"]["note"] = _NO_TIMES_NOTE
 
-        if max_bytes:
-            output = _apply_max_bytes(output, max_bytes)
-
-        _output_json(output, pretty)
+        _output_json(output, pretty, max_bytes=max_bytes)
         sys.exit(EXIT_SUCCESS)
 
 
@@ -736,7 +885,7 @@ def triage(
 )
 @click.option("--service", help="Filter by service name (comma-separated)")
 @time_filter_options
-@click.option("--max-bytes", type=int, help="Maximum output size in bytes (truncates)")
+@max_bytes_option
 def summarize(
     files: tuple,
     db_path: str | None,
@@ -831,7 +980,17 @@ def summarize(
         error_count = by_level.get("ERROR", 0)
         warn_count = by_level.get("WARN", 0) + by_level.get("WARNING", 0)
 
-        if error_count == 0 and warn_count == 0:
+        if total == 0:
+            summary_text = "No entries were read: nothing to summarize"
+            if _has_time_filter(last_duration, after, before):
+                log_range = _log_time_range(file_list)
+                summary_text = (
+                    f"No entries in the time window: the log runs from {log_range['start']} "
+                    f"to {log_range['end']}"
+                    if log_range
+                    else "No entries in the time window, and no entry of the log has a time"
+                )
+        elif error_count == 0 and warn_count == 0:
             summary_text = f"Clean: {total} log entries, no errors or warnings"
         elif error_count == 0:
             summary_text = f"{total} entries with {warn_count} warnings, no errors"
@@ -859,17 +1018,16 @@ def summarize(
             "warnings": warnings if focus in ["warnings", "all"] else [],
             "unique_error_messages": dict(unique_errors) if unique_errors else {},
         }
+        if total and _has_time_filter(last_duration, after, before) and first_time is None:
+            output["note"] = _NO_TIMES_NOTE
 
-        if max_bytes:
-            output = _apply_max_bytes(output, max_bytes)
-
-        _output_json(output, pretty)
+        _output_json(output, pretty, max_bytes=max_bytes, count_maps=("unique_error_messages",))
         sys.exit(EXIT_SUCCESS if total > 0 else EXIT_NO_RESULTS)
 
 
 @command()
 @click.argument("query", required=False)
-@click.option("--files", "-f", multiple=True, help="Files to load (supports globs)")
+@files_arguments
 @db_source_option
 @click.option("--stdin", is_flag=True, help="Read SQL query from stdin")
 def sql(query: str | None, files: tuple, db_path: str | None, stdin: bool, pretty: bool):
@@ -890,8 +1048,12 @@ def sql(query: str | None, files: tuple, db_path: str | None, stdin: bool, prett
     - CTEs (WITH clauses)
     - JOINs (if loading multiple file groups)
 
+    Files come after the query, or with -f; with neither, *.log in the current folder
+    (the answer names the files read). With --stdin every argument is a file.
+
     Examples:
         # Count errors by level
+        logler llm sql "SELECT level, COUNT(*) FROM logs GROUP BY level" app.log
         logler llm sql "SELECT level, COUNT(*) FROM logs GROUP BY level" -f "*.log"
 
         # Find top error messages
@@ -913,12 +1075,14 @@ def sql(query: str | None, files: tuple, db_path: str | None, stdin: bool, prett
             for number, line in read_entry_lines(file_path):
                 yield parser.parse_entry(number, line, file_path)
 
+    if stdin and query:
+        # With --stdin the query is read there, so the first argument is a file too.
+        files, query = (query, *files), None
+
     with _db_file_source(files, db_path, default_glob="*.log") as file_list:
         # Get query from argument or stdin
         if stdin:
-            import sys as _sys
-
-            query = _sys.stdin.read().strip()
+            query = sys.stdin.read().strip()
         if not query:
             _error_json("SQL query required. Provide as argument or use --stdin.")
 
@@ -932,7 +1096,7 @@ def sql(query: str | None, files: tuple, db_path: str | None, stdin: bool, prett
                 _output_json(
                     {
                         "query": query,
-                        "files": file_list,
+                        "files": file_list.shown,
                         "total_entries": 0,
                         "results": [],
                         "error": "No log entries found",
@@ -948,7 +1112,7 @@ def sql(query: str | None, files: tuple, db_path: str | None, stdin: bool, prett
 
             output = {
                 "query": query,
-                "files": file_list,
+                "files": file_list.shown,
                 "total_entries": total_entries,
                 "columns": columns,
                 "row_count": len(rows),
